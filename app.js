@@ -51,18 +51,22 @@
   const nightOf = t => { const d = new Date((t - 6 * 3600) * 1000); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
   const thDate = ds => new Date(ds + 'T12:00:00').toLocaleDateString('th-TH', {weekday: 'short', day: 'numeric', month: 'short'});
   const when = t => t ? new Date(t * 1000).toLocaleString('th-TH', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}) : '';
+  const dayDiff = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 864e5);
+  // การลา: วันเริ่มถึงวันสุดท้ายนับรวมทั้งสองวัน
+  const leaveOn = (lv, pid, ds) => lv.find(l => l.player_id === pid && l.start <= ds && l.end >= ds);
+  const getLeaves = () => api('leaves').catch(() => []);
   const compLabel = c => c ? (c.league && !c.league.includes(c.name) ? c.league + ' ' + c.name : (c.league || c.name)) : '';
 
   let comps = null;
   async function getComps() { if (!comps) comps = await api('comps'); return comps; }
 
   // ── หน้า ────────────────────────────────────────────────────────────
-  const board = () => BOARD.page(app, {api, toast});
+  const board = () => BOARD.page(app, RO ? {api, toast} : {api, toast, toPlan: st => sendPlan({kind: 'board', title: 'กระดาน', board: st})});
   const model = k => MODEL.page(app, {api, toast}, k);
-  const routes = RO ? {home, roster, lineup: lineupView, setpieces, setpiece: setpieceView, board, model, standings, stats} : {home, roster, lineup, setpieces, setpiece, board, model, standings, stats, rival, scout, settings, analysis, post};
+  const routes = RO ? {home, roster, lineup: lineupView, leave, setpieces, setpiece: setpieceView, board, model, standings, stats} : {home, roster, lineup, leave, plan, setpieces, setpiece, board, model, standings, stats, rival, scout, settings, analysis, post};
   // เมนูหลักมีแค่ 4 หมวด หน้าที่เหลืออยู่ในเมนูย่อยของหมวดนั้น
   const GROUPS = {
-    home: [['lineup', 'ไลน์อัพ'], ['roster', 'รายชื่อนักเตะ'], ['standings', 'ตารางคะแนน'], ['post', 'กราฟิกลงเพจ']],
+    home: [['lineup', 'ไลน์อัพ'], ['plan', 'เกมแพลน'], ['roster', 'รายชื่อนักเตะ'], ['leave', 'การลา'], ['standings', 'ตารางคะแนน'], ['post', 'กราฟิกลงเพจ']],
     board: [['board', 'กระดาน'], ['setpieces', 'เซ็ตพีซ']],
     stats: [['stats', 'ทีมเรา'], ['rival', 'คู่แข่ง'], ['scout', 'สเกาต์'], ['analysis', 'วิเคราะห์']],
   };
@@ -91,9 +95,265 @@
     const m = d.match || {mode: 'auto'};
     return m.mode === 'none' ? [] : m.mode === 'manual' ? ((m.time || m.opp || m.comp) ? [m] : []) : d.auto;
   };
+  // กล่องแจ้งเตือนหน้าแรก: ใครลาอยู่ ลาถึงวันไหน และใครจะลาในเจ็ดวันข้างหน้า
+  function leaveBox(lv, now) {
+    const cur = lv.filter(l => l.start <= now && l.end >= now).sort((a, b) => a.end < b.end ? -1 : 1);
+    const soon = lv.filter(l => l.start > now && dayDiff(now, l.start) <= 7).sort((a, b) => a.start < b.start ? -1 : 1);
+    if (!cur.length && !soon.length) return '';
+    const left = l => l.end === now ? '<b class="h">วันนี้วันสุดท้าย</b>' : `เหลือ ${dayDiff(now, l.end) + 1} วัน กลับมา ${thDate(addDays(l.end, 1))}`;
+    return `<a class="leavebox" href="#/leave">
+      ${cur.length ? `<div><b class="h">ลาอยู่ ${cur.length} คน</b>${cur.map(l => `<span class="lv"><b>${esc(l.name)}</b> ลาถึง <b>${thDate(l.end)}</b> <span class="muted">${left(l)}</span></span>`).join('')}</div>` : ''}
+      ${soon.length ? `<div><b class="h">จะลาเร็ว ๆ นี้</b>${soon.map(l => `<span class="lv"><b>${esc(l.name)}</b> ${thDate(l.start)}${l.end !== l.start ? ' ถึง ' + thDate(l.end) : ''}</span>`).join('')}</div>` : ''}
+    </a>`;
+  }
+
+  // ── การลา ───────────────────────────────────────────────────────────
+  async function leave() {
+    const [ps, lv] = await Promise.all([api('players'), getLeaves()]), now = today();
+    const cur = lv.filter(l => l.end >= now).sort((a, b) => a.start < b.start ? -1 : 1), old = lv.filter(l => l.end < now).slice(0, 15);
+    const span = l => l.start === l.end ? thDate(l.start) : `${thDate(l.start)} ถึง ${thDate(l.end)}`;
+    const state = l => l.start > now ? `<span class="tag">อีก ${dayDiff(now, l.start)} วันเริ่มลา</span>` :
+      l.end === now ? '<span class="tag main">วันนี้วันสุดท้าย</span>' : `<span class="tag main">ลาอยู่ เหลือ ${dayDiff(now, l.end) + 1} วัน</span>`;
+    const row = (l, live) => `<tr><td><b>${esc(l.name)}</b>${!RO && l.reason ? `<div class="small muted">${esc(l.reason)}</div>` : ''}</td>
+      <td>${span(l)}</td><td>${live ? state(l) : `<span class="small muted">${dayDiff(l.start, l.end) + 1} วัน</span>`}</td>
+      ${RO ? '' : `<td class="n"><button class="btn sm" data-edit="${l.id}">แก้ไข</button></td>`}</tr>`;
+    app.innerHTML = `
+      <div class="row"><h1>การลา</h1><span class="sp"></span>${RO ? '' : '<button class="btn pri" id="add">แจ้งลา</button>'}</div>
+      <div class="${RO ? '' : 'grid2'}">
+        <div>
+          <div class="tablewrap"><table class="t">
+            <thead><tr><th>ชื่อ</th><th>วันที่ลา</th><th>สถานะ</th>${RO ? '' : '<th></th>'}</tr></thead>
+            <tbody>${cur.map(l => row(l, true)).join('') || `<tr><td colspan="4" class="muted">ตอนนี้ไม่มีใครลา</td></tr>`}</tbody>
+          </table></div>
+          ${old.length && !RO ? `<h2>ลาที่ผ่านมา</h2><div class="tablewrap"><table class="t"><tbody>${old.map(l => row(l, false)).join('')}</tbody></table></div>` : ''}
+        </div>
+        <form class="card" id="form" hidden></form>
+      </div>`;
+    if (RO) return;
+    const form = $('#form');
+    function open(l) {
+      l = l || {player_id: '', start: now, end: now, reason: ''};
+      form.hidden = false;
+      form.innerHTML = `<b>${l.id ? 'แก้ไขการลา' : 'แจ้งลา'}</b>
+        <label class="f">ใครลา<select name="player_id" required><option value="">เลือกนักเตะ</option>${ps.map(p => `<option value="${p.id}" ${p.id === l.player_id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
+        <div class="fields"><label class="f">เริ่มลา<input type="date" name="start" required value="${l.start}"></label>
+          <label class="f">ลาถึงวันที่<input type="date" name="end" required value="${l.end}"></label></div>
+        <div class="row small" style="margin-top:6px">${[['1 วัน', 0], ['3 วัน', 2], ['1 สัปดาห์', 6], ['2 สัปดาห์', 13]].map(([t, n]) => `<button type="button" class="btn sm" data-n="${n}">${t}</button>`).join('')}</div>
+        <label class="f">เหตุผล<input name="reason" maxlength="200" value="${esc(l.reason || '')}" placeholder="ไม่ใส่ก็ได้ เห็นเฉพาะในเครื่องนี้"></label>
+        <p class="small muted" id="sum"></p>
+        <div class="row" style="margin-top:10px"><button class="btn pri">บันทึก</button><button type="button" class="btn" id="cancel">ยกเลิก</button>
+          <span class="sp"></span>${l.id ? '<button type="button" class="btn danger" id="del">ลบ</button>' : ''}</div>`;
+      const sum = () => {
+        const a = form.start.value, b = form.end.value;
+        $('#sum').textContent = a && b ? (b < a ? 'วันสุดท้ายอยู่ก่อนวันเริ่มลา' : `ลา ${dayDiff(a, b) + 1} วัน กลับมาเล่นได้ ${thDate(addDays(b, 1))}`) : '';
+      };
+      form.start.onchange = () => { if (form.end.value < form.start.value) form.end.value = form.start.value; sum(); };
+      form.end.onchange = sum;
+      $$('[data-n]', form).forEach(b => b.onclick = () => { form.end.value = addDays(form.start.value || now, +b.dataset.n); sum(); });
+      sum();
+      $('#cancel').onclick = () => { form.hidden = true; };
+      form.onsubmit = async ev => {
+        ev.preventDefault();
+        const body = {player_id: +form.player_id.value, start: form.start.value, end: form.end.value, reason: form.reason.value};
+        try { await api(l.id ? 'leaves/' + l.id : 'leaves', {method: l.id ? 'PUT' : 'POST', body}); toast('บันทึกแล้ว'); leave(); } catch (e) { err(e); }
+      };
+      if (l.id) $('#del').onclick = async () => {
+        if (!confirm(`ลบรายการลาของ ${l.name}?`)) return;
+        try { await api('leaves/' + l.id, {method: 'DELETE'}); toast('ลบแล้ว'); leave(); } catch (e) { err(e); }
+      };
+    }
+    $('#add').onclick = () => open();
+    $$('[data-edit]').forEach(b => b.onclick = () => open(lv.find(l => l.id === +b.dataset.edit)));
+  }
+
+  // ── เกมแพลน ─────────────────────────────────────────────────────────
+  // หน้าละหนึ่งอย่าง (กระดาน ไลน์อัพคู่แข่ง หรือใบเซ็ตพีซ) โน้ตอยู่ข้าง ๆ ดูเป็นสไลด์เต็มจอไว้แชร์หน้าจอได้
+  // ส่งเข้ามาจากหน้าอื่น: เลือกเกมแพลนที่มีอยู่หรือสร้างใหม่
+  async function sendPlan(item, opp) {
+    const list = await api('plans').catch(e => { err(e); return null; });
+    if (!list) return;
+    const pre = list.find(p => opp && p.opp.toLowerCase() === opp.toLowerCase()) || list[0];
+    const dlg = document.createElement('dialog');
+    dlg.className = 'dlg';
+    dlg.innerHTML = `<form method="dialog"><h2 style="margin:0 0 4px">ส่งเข้าเกมแพลน</h2>
+      <label class="f">เกมแพลน<select name="pid">${list.map(p => `<option value="${p.id}" ${p === pre ? 'selected' : ''}>${esc(p.title)}${p.day ? ' ' + thDate(p.day) : ''} (${p.n} หน้า)</option>`).join('')}
+        <option value="new" ${pre ? '' : 'selected'}>สร้างเกมแพลนใหม่</option></select></label>
+      <div class="nw"><label class="f">ชื่อเกมแพลน<input name="ptitle" maxlength="80" value="${esc(opp ? 'พบ ' + opp : '')}" placeholder="เช่น พบ Chalarm eSports"></label>
+        <div class="fields"><label class="f">วันแข่ง<input type="date" name="day" value="${today()}"></label>
+          <label class="f">คู่แข่ง<input name="opp" maxlength="60" value="${esc(opp || '')}"></label></div></div>
+      <label class="f">หัวข้อหน้านี้<input name="it" maxlength="80" value="${esc(item.title)}"></label>
+      <div class="row" style="margin-top:16px"><button class="btn pri" value="ok">ส่ง</button><button class="btn" value="no" formnovalidate>ยกเลิก</button></div></form>`;
+    document.body.appendChild(dlg);
+    const f = dlg.querySelector('form'), nw = dlg.querySelector('.nw');
+    const sync = () => { nw.hidden = f.pid.value !== 'new'; };
+    f.pid.onchange = sync; sync();
+    f.onsubmit = ev => { if (ev.submitter && ev.submitter.value === 'ok' && f.pid.value === 'new' && !f.ptitle.value.trim()) { ev.preventDefault(); f.ptitle.focus(); } };
+    dlg.onclose = async () => {
+      const ok = dlg.returnValue === 'ok';
+      dlg.remove();
+      if (!ok) return;
+      const it = Object.assign({}, item, {title: f.it.value.trim() || item.title, note: ''});
+      try {
+        if (f.pid.value === 'new') {
+          await api('plans', {method: 'POST', body: {title: f.ptitle.value.trim(), day: f.day.value, opp: f.opp.value.trim(), items: [it]}});
+          toast(`สร้างเกมแพลน ${f.ptitle.value.trim()} แล้ว`);
+        } else {
+          await api(`plans/${f.pid.value}/items`, {method: 'POST', body: it});
+          toast(`ส่งเข้า ${list.find(p => p.id === +f.pid.value).title} แล้ว`);
+        }
+      } catch (e) { err(e); }
+    };
+    window.addEventListener('hashchange', () => { if (dlg.open) dlg.close('no'); }, {once: true});
+    dlg.showModal();
+  }
+
+  // บันทึกทั้งเกมแพลนหลังหยุดแก้ครู่หนึ่ง
+  function planSaver(p, show) {
+    let tm = null;
+    return () => {
+      show('กำลังบันทึก...');
+      clearTimeout(tm);
+      tm = setTimeout(async () => {
+        try { await api('plans/' + p.id, {method: 'PUT', body: p}); show('บันทึกแล้ว'); } catch (e) { show('บันทึกไม่สำเร็จ'); err(e); }
+      }, 600);
+    };
+  }
+
+  async function planList() {
+    const list = await api('plans');
+    app.innerHTML = `<div class="row"><h1>เกมแพลน</h1><span class="sp"></span><button class="btn pri" id="new">เกมแพลนใหม่</button></div>
+      <p class="small muted">ส่งหน้าเข้ามาได้จากกระดาน ไลน์อัพในหน้าคู่แข่ง และใบเซ็ตพีซ ด้วยปุ่ม "ส่งเข้าเกมแพลน"</p>
+      <form class="card" id="nf" hidden><div class="fields"><label class="f">ชื่อเกมแพลน<input name="ptitle" maxlength="80" required placeholder="เช่น พบ Chalarm eSports"></label>
+        <label class="f">วันแข่ง<input type="date" name="day" value="${today()}"></label><label class="f">คู่แข่ง<input name="opp" maxlength="60"></label></div>
+        <div class="row" style="margin-top:12px"><button class="btn pri">สร้าง</button><button type="button" class="btn" id="nc">ยกเลิก</button></div></form>
+      <div class="plist">${list.map(p => `<a class="card" href="#/plan/${p.id}"><b>${esc(p.title)}</b>
+        <span class="small muted">${[p.day && thDate(p.day), p.opp && 'พบ ' + esc(p.opp), p.n + ' หน้า'].filter(Boolean).join('  ')}</span></a>`).join('') || '<div class="msg">ยังไม่มีเกมแพลน</div>'}</div>`;
+    const nf = $('#nf');
+    $('#new').onclick = () => { nf.hidden = false; nf.ptitle.focus(); };
+    $('#nc').onclick = () => { nf.hidden = true; };
+    nf.onsubmit = async ev => {
+      ev.preventDefault();
+      try {
+        const r = await api('plans', {method: 'POST', body: {title: nf.ptitle.value, day: nf.day.value, opp: nf.opp.value, items: []}});
+        location.hash = '#/plan/' + r.id;
+      } catch (e) { err(e); }
+    };
+  }
+
+  const planVis = (host, it, ps, onSave) => {
+    host.innerHTML = '';
+    if (it.kind === 'board') return BOARD.page(host, {api, toast}, {mini: true, state: it.board, onSave});
+    host.appendChild(SP.render(it.sp, spOpts(ps)));
+    return Promise.resolve({svg: host.firstChild});
+  };
+
+  async function plan(id, sub, iid) {
+    if (!id) return planList();
+    const [p, ps] = await Promise.all([api('plans/' + id), api('players')]);
+    if (sub === 'b') return planBoard(p, iid);
+    const save = planSaver(p, t => { const e = $('#pst'); if (e) e.textContent = t; });
+    app.innerHTML = `<div class="row noprint"><a class="btn sm" href="#/plan">เกมแพลนทั้งหมด</a><h1 style="margin:0" id="ph">${esc(p.title)}</h1><span class="sp"></span>
+        <span class="small muted" id="pst">บันทึกแล้ว</span><button class="btn" id="addb">เพิ่มกระดานเปล่า</button><button class="btn pri" id="show">ดูแบบสไลด์เต็มจอ</button></div>
+      <div class="card row"><label>ชื่อ <input id="pt" maxlength="80" value="${esc(p.title)}"></label><label>วันแข่ง <input type="date" id="pd" value="${p.day}"></label>
+        <label>คู่แข่ง <input id="po" maxlength="60" value="${esc(p.opp)}"></label><span class="sp"></span><button class="btn danger sm" id="pdel">ลบเกมแพลน</button></div>
+      <label class="f">แผนหลักของนัดนี้ (ขึ้นเป็นหน้าแรกของสไลด์)<textarea id="pn" rows="3" maxlength="4000">${esc(p.note)}</textarea></label>
+      <div id="items" class="stack" style="margin-top:16px"></div>`;
+    const head = () => { p.title = $('#pt').value.trim() || p.title; $('#ph').textContent = p.title; p.day = $('#pd').value; p.opp = $('#po').value.trim(); save(); };
+    $('#pt').oninput = head; $('#pd').onchange = head; $('#po').oninput = head;
+    $('#pn').oninput = e => { p.note = e.target.value; save(); };
+    $('#pdel').onclick = async () => {
+      if (!confirm(`ลบเกมแพลน ${p.title} ทั้งหมด ${p.items.length} หน้า?`)) return;
+      try { await api('plans/' + p.id, {method: 'DELETE'}); location.hash = '#/plan'; } catch (e) { err(e); }
+    };
+    $('#addb').onclick = () => {
+      const lu = BOARD.rivalState([]);
+      lu.opp = []; lu.opp0 = null; lu.form = '4-4-2';
+      p.items.push({id: Math.random().toString(36).slice(2, 12), kind: 'board', title: 'กระดาน', note: '', board: lu});
+      save(); draw();
+    };
+    $('#show').onclick = () => present(p, ps, save);
+    function draw() {
+      const box = $('#items');
+      if (!p.items.length) { box.innerHTML = '<div class="msg">ยังไม่มีหน้า ส่งเข้ามาจากกระดาน หน้าคู่แข่ง หรือใบเซ็ตพีซ หรือกดเพิ่มกระดานเปล่า</div>'; return; }
+      box.innerHTML = p.items.map((it, i) => `<section class="card pitem" data-i="${i}">
+        <div class="row"><b class="pn">${i + 1}</b><input class="ptitle" maxlength="80" value="${esc(it.title)}" aria-label="หัวข้อหน้า"><span class="sp"></span>
+          ${it.kind === 'board' ? `<a class="btn sm" href="#/plan/${p.id}/b/${it.id}">แก้กระดานแบบเต็ม</a>` : ''}
+          <button class="btn sm" data-a="png">บันทึกเป็นรูป</button><button class="btn sm" data-a="up" ${i ? '' : 'disabled'}>ขึ้น</button>
+          <button class="btn sm" data-a="dn" ${i < p.items.length - 1 ? '' : 'disabled'}>ลง</button><button class="btn danger sm" data-a="del">ลบ</button></div>
+        <div class="pgrid"><div><div class="pvis"></div>${it.kind === 'board' ? '<div class="small muted">ลากแม่เหล็กบนกระดานนี้ได้เลย วาดลูกศรหรือพิมพ์ข้อความใช้ปุ่มแก้กระดานแบบเต็ม</div>' : '<div class="small muted">สำเนาใบเซ็ตพีซ ณ ตอนที่ส่งมา</div>'}</div>
+          <textarea class="pnote" maxlength="4000" placeholder="โน้ตของหน้านี้ เช่น สิ่งที่อยากให้ทุกคนทำ">${esc(it.note)}</textarea></div></section>`).join('');
+      $$('.pitem', box).forEach(sec => {
+        const i = +sec.dataset.i, it = p.items[i];
+        const vis = planVis($('.pvis', sec), it, ps, save);
+        $('.ptitle', sec).oninput = e => { it.title = e.target.value; save(); };
+        $('.pnote', sec).oninput = e => { it.note = e.target.value; save(); };
+        $$('[data-a]', sec).forEach(b => b.onclick = async () => {
+          const a = b.dataset.a;
+          if (a === 'png') { const v = await vis; SHEETS.png(v.svg, `KC ${p.title} ${i + 1}.png`, 2).catch(err); return; }
+          if (a === 'del' && !confirm(`ลบหน้า ${it.title || i + 1}?`)) return;
+          if (a === 'del') p.items.splice(i, 1);
+          else { const j = a === 'up' ? i - 1 : i + 1; [p.items[i], p.items[j]] = [p.items[j], p.items[i]]; }
+          save(); draw();
+        });
+      });
+    }
+    draw();
+  }
+
+  // แก้กระดานหนึ่งหน้าของเกมแพลนด้วยกระดานเต็ม บันทึกให้เองทุกครั้งที่แก้
+  async function planBoard(p, iid) {
+    const it = p.items.find(x => x.id === iid);
+    if (!it || it.kind !== 'board') throw new Error('ไม่พบหน้านี้ในเกมแพลน');
+    const save = planSaver(p, t => { const e = $('#pst'); if (e) e.textContent = t; });
+    await BOARD.page(app, {api, toast}, {state: it.board, onSave: save,
+      head: `<div class="row noprint"><a class="btn sm" href="#/plan/${p.id}">กลับเกมแพลน</a><h1 style="margin:0">${esc(it.title || 'กระดาน')}</h1>
+        <span class="small muted">${esc(p.title)}</span><span class="sp"></span><span class="small muted" id="pst">บันทึกให้เองทุกครั้งที่แก้</span></div>`});
+  }
+
+  // สไลด์เต็มจอ ไว้แชร์หน้าจอใน Discord: หน้าแรกเป็นแผนหลัก แล้วหน้าละหนึ่งภาพพร้อมโน้ต
+  // ลูกศรซ้ายขวาหรือเว้นวรรคเปลี่ยนหน้า Esc ออก แม่เหล็กยังลากได้ระหว่างนำเสนอ
+  function present(p, ps, save) {
+    const pages = [null, ...p.items];
+    let at = 0;
+    const ov = document.createElement('div');
+    ov.className = 'slides';
+    document.body.appendChild(ov);
+    document.body.classList.add('presenting');
+    const rq = ov.requestFullscreen || ov.webkitRequestFullscreen;
+    if (rq) Promise.resolve(rq.call(ov)).catch(() => {});
+    const show = () => {
+      const it = pages[at];
+      ov.innerHTML = `<div class="shead"><img src="${LOGO}" alt=""><b>${esc(it ? it.title : p.title)}</b><span class="sp"></span>
+          <span class="muted">${esc(p.title)}</span><span class="scount">${at + 1} / ${pages.length}</span></div>
+        ${it ? `<div class="sbody ${it.note.trim() ? '' : 'wide'}"><div class="svis"></div>${it.note.trim() ? `<div class="snote">${esc(it.note)}</div>` : ''}</div>`
+          : `<div class="scover"><img src="${LOGO}" alt=""><h1>${esc(p.title)}</h1><div class="gold">${[p.day && thDate(p.day), p.opp && !p.title.toLowerCase().includes(p.opp.toLowerCase()) && 'พบ ' + esc(p.opp)].filter(Boolean).join('  ')}</div>
+            ${p.note.trim() ? `<div class="snote">${esc(p.note)}</div>` : ''}</div>`}
+        <div class="sfoot"><button class="btn sm" data-g="-1" ${at ? '' : 'disabled'}>ก่อนหน้า</button><button class="btn sm" data-g="1" ${at < pages.length - 1 ? '' : 'disabled'}>ถัดไป</button>
+          <span class="small muted">ลูกศรซ้ายขวาเปลี่ยนหน้า Esc ออก</span><span class="sp"></span><button class="btn sm" data-g="x">ออก</button></div>`;
+      if (it) planVis($('.svis', ov), it, ps, save);
+      $$('[data-g]', ov).forEach(b => b.onclick = () => b.dataset.g === 'x' ? close() : go(+b.dataset.g));
+    };
+    const go = d => { const n = Math.max(0, Math.min(pages.length - 1, at + d)); if (n !== at) { at = n; show(); } };
+    const key = ev => {
+      if (/INPUT|TEXTAREA/.test(ev.target.tagName)) return;
+      if (['ArrowRight', 'PageDown', ' '].includes(ev.key)) { ev.preventDefault(); go(1); }
+      else if (['ArrowLeft', 'PageUp'].includes(ev.key)) { ev.preventDefault(); go(-1); }
+      else if (ev.key === 'Escape') close();
+    };
+    function close() {
+      document.removeEventListener('keydown', key, true);
+      ov.remove();
+      document.body.classList.remove('presenting');
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      route();
+    }
+    document.addEventListener('keydown', key, true);
+    show();
+  }
+
   async function home() {
     const now = today();
-    const [cfg, ps, list, cs] = await Promise.all([api('settings'), api('players'), api('lineups'), getComps().catch(() => [])]);
+    const [cfg, ps, list, cs, lv] = await Promise.all([api('settings'), api('players'), api('lineups'), getComps().catch(() => []), getLeaves()]);
     const ours = new Set([...cfg.tel_names, ...cfg.ftl_names].map(n => n.toLowerCase())), mine = n => ours.has((n || '').toLowerCase());
     const byKey = Object.fromEntries(cs.map(c => [c.key, c])), byId = Object.fromEntries(ps.map(p => [p.id, p]));
     const filled = list.filter(l => Object.keys(l.slots || {}).length).sort((a, b) => a.day < b.day ? 1 : -1);
@@ -101,6 +361,7 @@
     const day = await api('lineup/' + now).catch(() => ({match: null, auto: []}));   // ฉบับเว็บไม่มีวันที่ยังไม่จัดใบ
     app.innerHTML = `
       <div class="today" id="today"></div>
+      ${leaveBox(lv, now)}
       <div class="dash">
         <section class="card">
           <div class="row"><h2>${lu && lu.day === now ? 'ไลน์อัพวันนี้' : lu ? `ไลน์อัพล่าสุด <span class="small muted">${thDate(lu.day)}</span>` : 'ไลน์อัพ'}</h2><span class="sp"></span>
@@ -236,7 +497,8 @@
   // เลือกชื่อจากช่องบนสนามทีละตำแหน่งแบบเดียวกับ Touchline เลือกคนที่ลงอยู่แล้ว = สลับที่กัน
   async function lineup(day) {
     day = day || today();
-    const [ps, d, list] = await Promise.all([api('players'), api('lineup/' + day), api('lineups')]);
+    const [ps, d, list, lv] = await Promise.all([api('players'), api('lineup/' + day), api('lineups'), getLeaves()]);
+    const off = p => leaveOn(lv, p.id, day);
     const byId = Object.fromEntries(ps.map(p => [p.id, p]));
     const st = {slots: Object.assign({}, d.slots), note: d.note || '',
                 match: d.match || {mode: 'auto', comp: '', time: '', opp: ''}, dirty: false};
@@ -299,16 +561,20 @@
       const at = Object.fromEntries(Object.entries(st.slots).map(([k, v]) => [v, k])), n = Object.keys(st.slots).length;
       $$('#ped select').forEach(s => {
         const k = s.dataset.k, pos = slotPos[k], cur = st.slots[k];
-        const opt = p => `<option value="${p.id}" ${p.id === cur ? 'selected' : ''}>${esc(p.name)}${at[p.id] && at[p.id] !== k ? ` (อยู่ ${slotPos[at[p.id]]})` : ''}</option>`;
-        const grp = (label, f) => { const r = ps.filter(p => fitOf(p, pos) === f).sort((a, b) => (!!at[a.id]) - (!!at[b.id]) || a.name.localeCompare(b.name)); return r.length ? `<optgroup label="${label}">${r.map(opt).join('')}</optgroup>` : ''; };
-        s.innerHTML = `<option value="">${cur ? 'เอาออก' : 'เลือก'}</option>` + grp('ตำแหน่งหลัก ' + pos, 2) + grp('เล่นได้', 1) + grp('ตำแหน่งอื่น', 0);
+        const opt = p => `<option value="${p.id}" ${p.id === cur ? 'selected' : ''}>${esc(p.name)}${off(p) ? ` (ลาถึง ${thDate(off(p).end)})` : at[p.id] && at[p.id] !== k ? ` (อยู่ ${slotPos[at[p.id]]})` : ''}</option>`;
+        const away = ps.filter(off);
+        const grp = (label, f) => { const r = ps.filter(p => !off(p) && fitOf(p, pos) === f).sort((a, b) => (!!at[a.id]) - (!!at[b.id]) || a.name.localeCompare(b.name)); return r.length ? `<optgroup label="${label}">${r.map(opt).join('')}</optgroup>` : ''; };
+        s.innerHTML = `<option value="">${cur ? 'เอาออก' : 'เลือก'}</option>` + grp('ตำแหน่งหลัก ' + pos, 2) + grp('เล่นได้', 1) + grp('ตำแหน่งอื่น', 0) +
+          (away.length ? `<optgroup label="ลาวันนี้">${away.map(opt).join('')}</optgroup>` : '');
         s.value = cur || '';
         s.parentElement.classList.toggle('set', !!cur);
       });
       $('#sheet').replaceChildren(mk());
       $('#count').textContent = `จัดแล้ว ${n}/11 คน`;
-      const out = ps.filter(p => !at[p.id]);
-      $('#left').textContent = !ps.length ? 'ยังไม่มีนักเตะ เพิ่มที่หน้ารายชื่อนักเตะก่อน' : out.length ? 'ยังไม่ได้ลง: ' + out.map(p => p.name).join(', ') : 'ลงครบทุกคนแล้ว';
+      const out = ps.filter(p => !at[p.id] && !off(p)), gone = ps.filter(off), bad = gone.filter(p => at[p.id]);
+      $('#left').innerHTML = (!ps.length ? 'ยังไม่มีนักเตะ เพิ่มที่หน้ารายชื่อนักเตะก่อน' : out.length ? 'ยังไม่ได้ลง: ' + esc(out.map(p => p.name).join(', ')) : 'ลงครบทุกคนที่ว่างแล้ว') +
+        (gone.length ? `<br>ลาวันนี้: ${gone.map(p => `${esc(p.name)} (ถึง ${thDate(off(p).end)})`).join(', ')}` : '') +
+        (bad.length ? `<br><b class="danger">${esc(bad.map(p => p.name).join(', '))} ลาอยู่แต่ถูกจัดลงใบนี้</b>` : '');
       const m = st.match;
       $$('input[name=mm]').forEach(r => r.checked = r.value === m.mode);
       $('#manual').hidden = m.mode !== 'manual';
@@ -340,7 +606,7 @@
       const used = new Set(Object.values(st.slots));
       for (const pass of [2, 1]) for (const s of SHEETS.SLOTS) {
         if (st.slots[s.k]) continue;
-        const p = ps.find(p => !used.has(p.id) && fitOf(p, s.pos) === pass);
+        const p = ps.find(p => !used.has(p.id) && !off(p) && fitOf(p, s.pos) === pass);
         if (p) { st.slots[s.k] = p.id; used.add(p.id); }
       }
       changed();
@@ -492,9 +758,10 @@
     const data = Object.assign({items: [], arrows: [], box: {lines: []}}, s.data, {title: spTitle(s.kind, s.title)});
     const mk = () => SP.render(data, spOpts(ps));
     app.innerHTML = `<div class="row noprint"><a href="#/setpieces" class="btn sm">กลับ</a><h1 style="margin:0">${esc(data.title)}</h1>
-        <span class="sp"></span><button class="btn" id="png">บันทึกเป็นรูป</button></div>
+        <span class="sp"></span>${RO ? '' : '<button class="btn" id="toplan">ส่งเข้าเกมแพลน</button>'}<button class="btn" id="png">บันทึกเป็นรูป</button></div>
       <div class="sp-host printme" id="host" style="margin-top:14px"></div>`;
     $('#host').appendChild(mk());
+    if (!RO) $('#toplan').onclick = () => sendPlan({kind: 'setpiece', title: data.title, sp: JSON.parse(JSON.stringify(data))});
     $('#png').onclick = () => SHEETS.png(mk(), `KC ${data.title}.png`, 1).catch(err);
   }
 
@@ -526,7 +793,7 @@
             <label class="f">กล่องข้อความมุมขวา (บรรทัดละข้อ ขึ้นต้นด้วยเลขจะมีเส้นให้เขียนต่อ)<textarea id="box" rows="4">${esc((data.box.lines || []).join('\n'))}</textarea></label>
           </div>
           <div class="card"><div class="row"><button class="btn pri" id="save">บันทึก</button>
-            <button class="btn" id="png">บันทึกเป็นรูป</button><button class="btn" id="print">พิมพ์</button>
+            <button class="btn" id="png">บันทึกเป็นรูป</button><button class="btn" id="print">พิมพ์</button><button class="btn" id="toplan">ส่งเข้าเกมแพลน</button>
             <span class="sp"></span><button class="btn danger sm" id="del">ลบ</button></div>
             <div class="small muted" id="st" style="margin-top:6px">บันทึกแล้ว</div></div>
         </div></div>`;
@@ -549,6 +816,7 @@
       } catch (e) { err(e); }
     };
     $('#png').onclick = () => SHEETS.png(SP.render(data, spOpts(ps)), `KC ${data.title}.png`, 1).catch(err);
+    $('#toplan').onclick = () => sendPlan({kind: 'setpiece', title: data.title, sp: JSON.parse(JSON.stringify(data))});
     $('#print').onclick = () => {
       const host = $('#host'), keep = host.innerHTML;
       host.innerHTML = ''; host.appendChild(SP.render(data, spOpts(ps)));
@@ -814,7 +1082,7 @@
     const d = await api('rival?name=' + encodeURIComponent(name || '')), t = d.team;
     const grp = (l, f) => { const r = d.teams.filter(f); return r.length ? `<optgroup label="${l}">${r.map(x => `<option value="${esc(x.name)}" ${t && x.key === t.key ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>` : ''; };
     const head = `<div class="row"><h1>คู่แข่ง</h1><span class="sp"></span><label>ทีม <select id="team">${t ? '' : '<option value="">เลือกทีม</option>'}
-        ${grp('รายการที่เราแข่ง', x => x.near)}${grp('ทีมอื่น', x => !x.near && x.ok)}${grp('ยังหาสโมสรในเกมไม่เจอ', x => !x.near && !x.ok)}</select></label>
+        ${grp('ทีมเรา', x => x.ours)}${grp('รายการที่เราแข่ง', x => x.near && !x.ours)}${grp('ทีมอื่น', x => !x.near && x.ok)}${grp('ยังหาสโมสรในเกมไม่เจอ', x => !x.near && !x.ok)}</select></label>
         ${t && t.ok ? '<button class="btn sm" id="r">ดึงใหม่</button>' : ''}</div>`;
     const wire = () => {
       $('#team').onchange = e => { if (e.target.value) location.hash = rvHref(e.target.value); };
@@ -840,7 +1108,7 @@
         <div class="nx">${next ? `เจอเรา <b>${thDate(next.date)} ${esc(next.time)}</b>` : met ? `เจอเราล่าสุด ${thDate(met.date)} <b>เรา ${met.ga} - ${met.gf} เขา</b>` : 'ยังไม่เคยเจอกันในรายการนี้'}</div></div>
       ${!t.ok ? '<div class="msg">ยังหาสโมสรของทีมนี้ในเกมไม่เจอ จึงยังไม่มีไลน์อัพกับสถิติรายคน ถ้ารู้ชื่อสโมสรในเกม บอกมาแล้วเพิ่มให้ได้</div>' : !d.matches.length ? '<div class="msg">ยังไม่มีข้อมูลที่เก็บไว้ กดดึงใหม่ ใช้เวลาไม่ถึงหนึ่งนาที</div>' : `
       <div class="dash">
-        <section class="card"><div class="row"><h2>ไลน์อัพ</h2><span class="sp"></span><select id="lu"><option value="">ชุดที่น่าจะลง</option>
+        <section class="card"><div class="row"><h2>ไลน์อัพ</h2><span class="sp"></span><button class="btn sm" id="toplan">ส่งเข้าเกมแพลน</button><select id="lu"><option value="">ชุดที่น่าจะลง</option>
             ${[['นัดแข่ง', real], ['ซ้อม', train]].map(([l, a]) => a.length ? `<optgroup label="${l}">${a.map(m => `<option value="${m.id}">${new Date(m.t * 1000).toLocaleDateString('th-TH', {day: 'numeric', month: 'short'})} พบ ${esc(m.opp)} ${m.gf}-${m.ga} (${m.n} คน)</option>`).join('')}</optgroup>` : '').join('')}</select></div>
           <div id="pit" class="minipitch"></div><p class="small muted" id="lun"></p></section>
         <div class="stack">
@@ -860,12 +1128,18 @@
 
     const drawXI = () => {
       const m = d.matches.find(x => x.id === $('#lu').value), xi = m ? m.players.map(p => Object.assign({}, p, {sub: p.arch, sub2: BUILD[p.arch]})) : likely(d.matches);
-      $('#pit').replaceChildren(SHEETS.shape(xi.length >= 10 && !xi.some(p => p.pos === LINES[0]) ? [...xi, {ea: 'คอมคุม', pos: LINES[0]}] : xi));
+      curXI = xi.length >= 10 && !xi.some(p => p.pos === LINES[0]) ? [...xi, {ea: 'คอมคุม', pos: LINES[0]}] : xi;
+      $('#pit').replaceChildren(SHEETS.shape(curXI));
       const f = LINES.slice(1).map(l => xi.filter(p => p.pos === l).length).join('-');
       $('#lun').textContent = (m ? `${m.kind === 'friendly' ? 'นัดแข่ง' : 'ซ้อม'} มีคนเล่นจริง ${m.n} คน${m.n < 11 ? ' ที่เหลือเป็นคอมคุม' : ` ยืน ${f}`}${m.players.some(p => p.arch) ? ' ใต้ชื่อคือบิลด์ที่ใช้นัดนั้น' : ''}`
         : `รวมจากนัดแข่ง ${real.length} นัด กับซ้อม ${train.length} นัด ใต้ชื่อคือบิลด์ที่ใช้กับจำนวนนัดที่ลง ยืน ${f}`) + ' เกมบอกแค่ว่าเล่นแนวไหน ไม่บอกว่ายืนซ้ายหรือขวา';
     };
+    let curXI = [];
     $('#lu').onchange = drawXI; drawXI();
+    $('#toplan').onclick = () => {
+      const o = $('#lu').selectedOptions[0];
+      sendPlan({kind: 'board', title: `ไลน์อัพ ${t.name}${$('#lu').value ? ' ' + o.textContent.split(' พบ ')[0] : ''}`, board: BOARD.rivalState(curXI)}, t.name);
+    };
 
     // ปุ่มสลับแหล่งข้อมูล ใช้กับสถิติทีมและรายบุคคล
     const toggle = (host, items, fn) => {
@@ -920,6 +1194,30 @@
     return `คืน${f({weekday: 'long'})}ที่ ${f({day: 'numeric', month: 'short'})}`;
   };
   let nightTimer;
+  // รายชื่อทีมแจมที่ติดตาม เพิ่มด้วยชื่อสโมสรในเกม (สะกดตามหน้าสโมสร ตัวเล็กตัวใหญ่ไม่สำคัญ)
+  async function jamBox() {
+    const box = $('#jam');
+    if (!box) return;
+    const jam = await api('scout/jam').catch(() => []);
+    box.innerHTML = `<div class="row"><b>ทีมแจมที่ติดตาม ${jam.length} ทีม</b><span class="sp"></span>
+        <input id="jn" placeholder="ชื่อสโมสรในเกม" maxlength="40" style="min-width:200px"><button class="btn sm" id="ja">เพิ่มทีมแจม</button></div>
+      <p>${jam.map(j => `<span class="tag">${esc(j.name)} <a href="#" data-jd="${j.id}" class="small">เอาออก</a></span>`).join(' ') || '<span class="muted">ยังไม่มี</span>'}</p>
+      <p class="small muted">ทีมที่เพิ่มใหม่จะเริ่มมีข้อมูลหลังกดดึงใหม่หรือรอบดึงถัดไป</p>`;
+    $('#ja').onclick = async () => {
+      const name = $('#jn').value.trim();
+      if (!name) return;
+      $('#ja').disabled = true;
+      try { await api('scout/jam', {method: 'POST', body: {name}}); toast('เพิ่มแล้ว'); jamBox(); } catch (e) { err(e); $('#ja').disabled = false; }
+    };
+    $('#jn').onkeydown = e => { if (e.key === 'Enter') $('#ja').click(); };
+    $$('[data-jd]', box).forEach(a => a.onclick = async e => {
+      e.preventDefault();
+      const j = jam.find(x => x.id === a.dataset.jd);
+      if (!confirm(`เอา ${j.name} ออกจากทีมแจมที่ติดตาม?`)) return;
+      try { await api('scout/jam/' + j.id, {method: 'DELETE'}); jamBox(); } catch (x) { err(x); }
+    });
+  }
+
   // นักเตะทีมไทยที่ฟอร์มดีตอนซ้อมลีกในเกม (scout.py)
   async function scoutNight(day) {
     clearTimeout(nightTimer);
@@ -928,21 +1226,25 @@
     app.innerHTML = `${scoutTabs(true)}
       <div class="card row">
         ${d.day ? `<label>เลือกคืน <select id="day">${d.nights.map(n => `<option value="${n.day}" ${n.day === d.day ? 'selected' : ''}>${nightName(n.day)} (${n.n} คน)</option>`).join('')}</select></label>` : ''}
+        <label>ทีม <select id="grp"><option value="">ทุกทีม</option><option value="jam">เฉพาะทีมแจม</option><option value="lg">เฉพาะทีมในลีก</option></select></label>
         <label class="small"><input type="checkbox" id="ours"> รวมนักเตะของเรา</label><span class="sp"></span>
         <span class="small muted" id="bz">${d.t ? `ข้อมูล ณ ${when(d.t)}` : ''}</span><button class="btn sm" id="r">ดึงใหม่</button></div>
       ${d.err ? `<div class="msg err">ดึงจาก EA ไม่ได้ (${esc(d.err)}) ตัวเลขด้านล่างเป็นของที่เก็บไว้ล่าสุด</div>` : ''}
       ${d.day ? `<div class="row nhead"><h2>20 คนเด่น ${nightName(d.day)}</h2><span class="sp"></span>${POSN.map((p, i) => `<button class="btn sm" data-p="${i}">${p}</button>`).join('')}</div>
       <div class="eams nl" id="nl"></div>
-      <h2>ทีมที่ซ้อมคืนนี้</h2><p>${d.clubs.map(c => `<span class="tag">${rv(c.name, esc(c.name))} ${c.n} นัด</span>`).join(' ')}</p>
+      <h2>ทีมที่ซ้อมคืนนี้</h2><p>${d.clubs.map(c => `<span class="tag ${c.jam ? 'main' : ''}">${c.jam ? esc(c.name) + ' (แจม)' : rv(c.name, esc(c.name))} ${c.n} นัด</span>`).join(' ')}</p>
       <p class="small muted">คะแนนเต็ม 100 คิดจากเรตติ้งกับสถิติตามตำแหน่ง เทียบกับคนตำแหน่งเดียวกันทุกคืนที่เก็บไว้ นับคนที่ลงตั้งแต่ ${d.min} นัด ในนัดที่ทีมมีคนเล่นจริงตั้งแต่ ${d.humans} คน ลงน้อยนัดคะแนนจะถูกดึงเข้าหา 50
         EA ให้ดูย้อนหลังสโมสรละ 10 นัด ทีมที่เล่นเยอะอาจได้ไม่ครบทุกนัด</p>
-      <p class="small muted">ติดตามอยู่ ${d.watch} ทีม${d.lost.length ? ` ยังหาสโมสรในเกมไม่เจอ: ${d.lost.map(esc).join(', ')}` : ''}</p>` : '<div class="msg">ยังไม่มีข้อมูล กดดึงใหม่ ใช้เวลาราว 2 ถึง 4 นาที</div>'}`;
+      <p class="small muted">ติดตามอยู่ ${d.watch} ทีม${d.lost.length ? ` ยังหาสโมสรในเกมไม่เจอ: ${d.lost.map(esc).join(', ')}` : ''}</p>` : '<div class="msg">ยังไม่มีข้อมูล กดดึงใหม่ ใช้เวลาราว 2 ถึง 4 นาที</div>'}
+      <div class="card" id="jam"></div>`;
+    jamBox();
     let pos = 0;
     const draw = () => {
       $$('[data-p]').forEach(b => b.classList.toggle('on', +b.dataset.p === pos));
-      const rows = d.rows.filter(r => (!pos || r.pos === POSN[pos]) && (!r.ours || $('#ours').checked)).slice(0, 20);
+      const g = $('#grp').value;
+      const rows = d.rows.filter(r => (!pos || r.pos === POSN[pos]) && (!r.ours || $('#ours').checked) && (!g || (g === 'jam') === r.jam)).slice(0, 20);
       $('#nl').innerHTML = rows.map((r, i) => `<details data-i="${d.rows.indexOf(r)}"><summary><i class="rk">${i + 1}</i>
-        <div class="who"><b>${esc(r.ea)}</b>${r.ours ? '<span class="tag main">ทีมเรา</span>' : ''}<span class="small muted">${r.pos}${r.arch ? ` <b class="gold bld">${esc(r.arch)}</b>` : ''} ${r.clubs.map(c => rv(c, esc(c))).join(', ')}</span></div>
+        <div class="who"><b>${esc(r.ea)}</b>${r.ours ? '<span class="tag main">ทีมเรา</span>' : ''}${r.jam ? '<span class="tag">ทีมแจม</span>' : ''}<span class="small muted">${r.pos}${r.arch ? ` <b class="gold bld">${esc(r.arch)}</b>` : ''} ${r.clubs.map(c => rv(c, esc(c))).join(', ')}</span></div>
         <div class="why">${r.why.map(w => `<span>${esc(w)}</span>`).join('')}</div>
         <div class="num"><b>${r.n}</b><span>นัด</span></div><div class="num"><b>${r.rat.toFixed(2)}</b><span>เรตติ้ง</span></div><div class="num sc"><b>${r.score}</b><span>คะแนน</span></div></summary><div></div></details>`).join('')
         || '<div class="msg">คืนนี้ไม่มีคนที่เข้าเกณฑ์ในตำแหน่งนี้</div>';
@@ -959,6 +1261,7 @@
     if (d.day) {
       $('#day').onchange = e => { location.hash = '#/scout/night/' + e.target.value; };
       $('#ours').onchange = draw;
+      $('#grp').onchange = draw;
       $$('[data-p]').forEach(b => b.onclick = () => { pos = +b.dataset.p; draw(); });
       draw();
     }
@@ -1176,27 +1479,37 @@
       x.n++; x.rat += p.rat || 0; for (const k of ['g', 'a', 'sh', 'pm', 'pa', 'tm', 'sav', 'mom']) x[k] += p[k] || 0;
     }));
     const cand = Object.values(agg).map(x => Object.assign(x, {rat: x.rat / x.n, name: nameOf(x.ea)})).sort((a, b) => b.rat - a.rat || (b.g + b.a) - (a.g + a.a));
-    const st = Object.assign({}, post.st || {}, {night});
+    const st = Object.assign({cat: 1 + Math.floor(Math.random() * 9999)}, post.st || {}, {night});
     post.st = st;
     const ki = Math.max(0, keys.findIndex(k => lgN.some(m => m.key === k))), table = sts[ki];
 
-    app.innerHTML = `<div class="row"><h1>กราฟิกลงเพจ</h1><span class="sp"></span><button class="btn pri" id="png">บันทึกเป็นรูป</button></div>
+    app.innerHTML = `<div class="row"><h1>กราฟิกลงเพจ</h1><span class="sp"></span><button class="btn sm" id="cat">สุ่มหน้าแมวใหม่</button><button class="btn pri" id="png">บันทึกเป็นรูป</button></div>
       <div class="row">
         <label>คืน <select id="night">${nights.map(n => `<option value="${n}" ${n === night ? 'selected' : ''}>${thDate(n)}</option>`).join('')}</select></label>
         <label>คนเล่นดีที่สุด <select id="top">${cand.map((c, i) => `<option value="${i}">${esc(c.name)} เรตติ้ง ${c.rat.toFixed(1)}</option>`).join('') || '<option value="">ไม่มีสถิติในเกม</option>'}</select></label>
         ${[['res', 'ผลการแข่ง'], ['top', 'คนเล่นดีที่สุด'], ['table', 'ตารางคะแนน']].map(([k, l]) => `<label class="small"><input type="checkbox" data-s="${k}" ${(st['no_' + k]) ? '' : 'checked'}> ${l}</label>`).join('')}
       </div>
-      <p class="small muted">ผลจากเว็บลีก คนเล่นดีที่สุดเลือกจากเรตติ้งในเกมเฉลี่ยของคืนนั้น เปลี่ยนคนได้ที่ช่องด้านบน รูปขนาด 1080 x 1350 ลงเพจได้เลย</p>
-      <div class="graphic" id="out"></div>`;
+      <p class="small muted">ผลจากเว็บลีก คนเล่นดีที่สุดเลือกจากเรตติ้งในเกมเฉลี่ยของคืนนั้น เปลี่ยนคนได้ที่ช่องด้านบน รูปแนวนอนขนาด 1600 x 900 ลงเพจได้เลย</p>
+      <div class="graphic wide" id="out"></div>`;
     const params = () => {
       const c = cand[+$('#top').value || 0];
-      return {logo: LOGO, night, results: st.no_res ? null : results, comp: results[0] && results[0].comp,
+      return {logo: LOGO, night, cat: st.cat, face: c && faces[c.ea], results: st.no_res ? null : results, comp: results[0] && results[0].comp,
         top: st.no_top || !c ? null : Object.assign({}, c, {pas: c.pa ? Math.round(c.pm / c.pa * 100) : null}),
         table: st.no_table || !table ? null : {rows: table.rows.map(r => Object.assign({}, r, {logo: logoOf[r.name.toLowerCase()]})), ours, t: table.t, title: compLabel(byKey[keys[ki]])}};
     };
-    const draw = () => { const o = $('#out'); o.innerHTML = ''; o.appendChild(SHEETS.matchday(params())); };
+    // หน้าแมวประจำตัว static/cats/<ชื่อในรายชื่อ ตัวเล็ก ไม่มีสัญลักษณ์>.png
+    const faces = {};
+    await Promise.all(cand.map(async c => {
+      const u = `/static/cats/${c.name.toLowerCase().replace(/[^a-z0-9]/g, '')}.png`;
+      if ((await fetch(u, {method: 'HEAD'}).catch(() => ({}))).ok) faces[c.ea] = u;
+    }));
+    const draw = () => {
+      const o = $('#out'); o.innerHTML = ''; o.appendChild(SHEETS.matchday(params()));
+      $('#cat').hidden = !!faces[(cand[+$('#top').value || 0] || {}).ea];
+    };
     $('#night').onchange = e => { location.hash = '#/post/' + e.target.value; };
     $('#top').onchange = draw;
+    $('#cat').onclick = () => { st.cat = 1 + Math.floor(Math.random() * 9999); draw(); };
     $$('[data-s]').forEach(x => x.onchange = () => { st['no_' + x.dataset.s] = !x.checked; draw(); });
     $('#png').onclick = () => SHEETS.png(SHEETS.matchday(params()), `KC ผลการแข่ง ${night}.png`).catch(err);
     draw();
