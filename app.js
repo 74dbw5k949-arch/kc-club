@@ -47,6 +47,8 @@
     d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
     return d.toISOString().slice(0, 10);
   }
+  // คืนแข่ง: นัดหลังเที่ยงคืนนับเป็นคืนก่อนหน้า
+  const nightOf = t => { const d = new Date((t - 6 * 3600) * 1000); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
   const thDate = ds => new Date(ds + 'T12:00:00').toLocaleDateString('th-TH', {weekday: 'short', day: 'numeric', month: 'short'});
   const when = t => t ? new Date(t * 1000).toLocaleString('th-TH', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}) : '';
   const compLabel = c => c ? (c.league && !c.league.includes(c.name) ? c.league + ' ' + c.name : (c.league || c.name)) : '';
@@ -57,10 +59,10 @@
   // ── หน้า ────────────────────────────────────────────────────────────
   const board = () => BOARD.page(app, {api, toast});
   const model = k => MODEL.page(app, {api, toast}, k);
-  const routes = RO ? {home, roster, lineup: lineupView, setpieces, setpiece: setpieceView, board, model, standings, stats} : {home, roster, lineup, setpieces, setpiece, board, model, standings, stats, rival, scout, settings, analysis};
+  const routes = RO ? {home, roster, lineup: lineupView, setpieces, setpiece: setpieceView, board, model, standings, stats} : {home, roster, lineup, setpieces, setpiece, board, model, standings, stats, rival, scout, settings, analysis, post};
   // เมนูหลักมีแค่ 4 หมวด หน้าที่เหลืออยู่ในเมนูย่อยของหมวดนั้น
   const GROUPS = {
-    home: [['lineup', 'ไลน์อัพ'], ['roster', 'รายชื่อนักเตะ'], ['standings', 'ตารางคะแนน']],
+    home: [['lineup', 'ไลน์อัพ'], ['roster', 'รายชื่อนักเตะ'], ['standings', 'ตารางคะแนน'], ['post', 'กราฟิกลงเพจ']],
     board: [['board', 'กระดาน'], ['setpieces', 'เซ็ตพีซ']],
     stats: [['stats', 'ทีมเรา'], ['rival', 'คู่แข่ง'], ['scout', 'สเกาต์'], ['analysis', 'วิเคราะห์']],
   };
@@ -128,9 +130,13 @@
       ${!play.length ? `<div class="nx">${next ? `นัดต่อไป <b>${thDate(next.date)} ${esc(next.time)} พบ ${rv(opp(next), esc(opp(next)))}</b>` : dead || day.auto_err ? 'ดึงตารางแข่งจากลีกไม่ได้' : 'ลีกยังไม่ลงนัดถัดไป'}</div>` : ''}`;
 
     const done = fx.filter(m => m.played).sort((a, b) => key(a) < key(b) ? 1 : -1).slice(0, 5);
-    $('#h_fx').innerHTML = `<h2>ผลการแข่ง</h2>${done.map(m => {
+    const ea = await api('ea').catch(() => null);
+    if (!$('#h_fx')) return;
+    const eam = m => ea && ea.matches.find(x => x.kind === 'friendly' && nightOf(x.t) === m.date && x.opp.toLowerCase() === opp(m).toLowerCase());
+    const last = ea && ea.matches.find(x => x.kind === 'friendly');
+    $('#h_fx').innerHTML = `<div class="row"><h2>ผลการแข่ง</h2><span class="sp"></span>${last ? `<a class="btn sm" href="#/stats/ea/friendly/${last.id}">สถิตินัดล่าสุด</a>` : ''}</div>${done.map(m => {
       const h = mine(m.home), a = h ? m.hs : m.as, b = h ? m.as : m.hs, r = a > b ? 'W' : a < b ? 'L' : 'D';
-      return `<div class="fxr"><span class="res ${r}">${RES[r]}</span><b>${a} - ${b}</b><span class="o">${rv(opp(m), esc(opp(m)))}</span><span class="small muted">${thDate(m.date)}</span></div>`;
+      return `<div class="fxr"><span class="res ${r}">${RES[r]}</span><b>${a} - ${b}</b><span class="o">${rv(opp(m), esc(opp(m)))}</span><span class="small muted">${thDate(m.date)}</span>${eam(m) ? `<a class="small" href="#/stats/ea/friendly/${eam(m).id}">สถิติ</a>` : ''}</div>`;
     }).join('') || `<p class="muted">${dead ? 'ดึงผลการแข่งไม่ได้' : 'ยังไม่มีผลการแข่งในรายการที่ติดตาม'}</p>`}`;
 
     const tables = await Promise.all(cfg.tracked.map(k => api('standings/' + encodeURIComponent(k)).catch(() => null)));
@@ -710,7 +716,7 @@
     }).join('')}</div>`;
   }
   // สถิติในเกมจาก EA (ea.py): friendly = โหมดที่ใช้แข่งลีก, league = ลีกในเกม ละเอียดกว่า
-  async function eaStats(mode, keepAll) {
+  async function eaStats(mode, keepAll, mid) {
     const d = await api('ea'), c = d.club, every = mode === 'all', lg = !every && mode !== 'friendly', full = lg ? d.league.filter(m => !m.dnf) : [], ms = lg ? d.league : d.matches;
     const who = Object.fromEntries(d.members.map(m => [m.ea, m]));
     const cnt = r => ms.filter(m => m.res === r).length, sum = k => ms.reduce((s, m) => s + m[k], 0);
@@ -745,6 +751,8 @@
         box.innerHTML = versus([m], m.opp) + '<div></div>';
         eaTable(box.lastElementChild, m.players.map(p => Object.assign(total([p]), {ea: p.ea, name: p.ea, pos: p.pos, rat: p.rat, player_id: (who[p.ea] || {}).player_id, roster_name: (who[p.ea] || {}).roster_name})), true);
       });
+      const pick = mid && $(`[data-m="${ms.findIndex(m => m.id === mid)}"]`);
+      if (pick) { pick.open = true; pick.scrollIntoView({block: 'start'}); }
     }
     if (!RO) $('#r').onclick = async e => {
       const keep = $('#all') && $('#all').checked;
@@ -754,8 +762,8 @@
       if (!n.err) toast(n.t === d.t ? 'เพิ่งดึงไปไม่ถึง 15 นาที ใช้ข้อมูลเดิม' : 'ดึงใหม่แล้ว');
     };
   }
-  async function stats(tab, mode) {
-    if (tab === 'ea') return eaStats(mode);
+  async function stats(tab, mode, mid) {
+    if (tab === 'ea') return eaStats(mode, false, mid);
     const d = await api('ourstats');
     app.innerHTML = `${statTabs(false)}${RO ? '' : '<button class="btn sm" id="r">ดึงใหม่</button>'}</div>
       <p class="small muted">${RO ? 'ตัวเลขจากเว็บลีก ลีกจะลงสถิติหลังแข่งจบ' : 'ดึงจากเว็บลีก จับคู่กับรายชื่อนักเตะด้วย EA ID ถ้าชื่อในลีกไม่ตรงกับ EA ID ในรายชื่อ จะขึ้นว่าไม่อยู่ในรายชื่อ'}</p>
@@ -1133,6 +1141,65 @@
         await api('settings/detect', {method: 'POST'}); toast('ค้นหาแล้ว'); settings();
       } catch (e) { err(e); }
     };
+  }
+
+  // ── กราฟิกลงเพจ: ผลคืนล่าสุด คนเล่นดีที่สุด ตารางคะแนน ──────────────────
+  async function post(night) {
+    const [cfg, cs, ea, ps] = await Promise.all([api('settings'), getComps().catch(() => []), api('ea').catch(() => null), api('players').catch(() => [])]);
+    const ours = new Set([...cfg.tel_names, ...cfg.ftl_names].map(n => n.toLowerCase())), mine = n => ours.has((n || '').toLowerCase());
+    const byKey = Object.fromEntries(cs.map(c => [c.key, c])), keys = cfg.tracked;
+    const [fxs, sts] = await Promise.all([Promise.all(keys.map(k => api('fixtures/' + encodeURIComponent(k)).catch(() => null))),
+                                          Promise.all(keys.map(k => api('standings/' + encodeURIComponent(k)).catch(() => null)))]);
+    const fx = fxs.flatMap((d, i) => (d ? d.rows : []).filter(m => m.played && (mine(m.home) || mine(m.away))).map(m => Object.assign({}, m, {key: keys[i]})));
+    const real = ea ? ea.matches.filter(m => m.kind === 'friendly') : [];
+    const nights = [...new Set([...fx.map(m => m.date), ...real.map(m => nightOf(m.t))])].sort().reverse();
+    if (!nights.length) { app.innerHTML = '<h1>กราฟิกลงเพจ</h1><div class="msg">ยังไม่มีผลการแข่งที่เก็บไว้</div>'; return; }
+    night = nights.includes(night) ? night : nights[0];
+    const roster = Object.fromEntries(ps.map(p => [p.id, p.name])), who = Object.fromEntries((ea ? ea.members : []).map(m => [m.ea, m]));
+    const nameOf = e => (who[e] && (who[e].roster_name || roster[who[e].player_id])) || e;
+    const logoOf = {};
+    sts.forEach(s => s && s.rows.forEach(r => { if (r.logo) logoOf[r.name.toLowerCase()] = '/api/img?u=' + encodeURIComponent(r.logo); }));
+
+    // ผลจากเว็บลีกเป็นหลัก คืนที่ลีกไม่มี (เช่นนัดกระชับมิตร) ใช้ผลในเกม
+    const oppOf = m => mine(m.home) ? m.away : m.home;
+    const lgN = fx.filter(m => m.date === night).sort((a, b) => a.time < b.time ? -1 : 1);
+    const eaN = real.filter(m => nightOf(m.t) === night).sort((a, b) => a.t - b.t);
+    const results = lgN.length ? lgN.map(m => { const h = mine(m.home), gf = h ? m.hs : m.as, ga = h ? m.as : m.hs;
+      return {opp: oppOf(m), gf, ga, res: gf > ga ? 'W' : gf < ga ? 'L' : 'D', time: m.time, comp: compLabel(byKey[m.key])}; })
+      : eaN.map(m => ({opp: m.opp, gf: m.gf, ga: m.ga, res: m.res, time: new Date(m.t * 1000).toTimeString().slice(0, 5), comp: m.comp || 'กระชับมิตร'}));
+    results.forEach(r => r.logo = logoOf[r.opp.toLowerCase()]);
+    // คนเล่นดีที่สุด: นัดในเกมคืนนั้นที่ตรงกับคู่แข่ง ถ้าจับคู่ไม่ได้ใช้ทุกนัดของคืนนั้น
+    const opps = new Set(results.map(r => r.opp.toLowerCase())), matched = eaN.filter(m => opps.has(m.opp.toLowerCase())), use = matched.length ? matched : eaN;
+    const agg = {};
+    use.forEach(m => m.players.forEach(p => {
+      const x = agg[p.ea] = agg[p.ea] || {ea: p.ea, pos: p.pos, n: 0, rat: 0, g: 0, a: 0, sh: 0, pm: 0, pa: 0, tm: 0, sav: 0, mom: 0};
+      x.n++; x.rat += p.rat || 0; for (const k of ['g', 'a', 'sh', 'pm', 'pa', 'tm', 'sav', 'mom']) x[k] += p[k] || 0;
+    }));
+    const cand = Object.values(agg).map(x => Object.assign(x, {rat: x.rat / x.n, name: nameOf(x.ea)})).sort((a, b) => b.rat - a.rat || (b.g + b.a) - (a.g + a.a));
+    const st = Object.assign({}, post.st || {}, {night});
+    post.st = st;
+    const ki = Math.max(0, keys.findIndex(k => lgN.some(m => m.key === k))), table = sts[ki];
+
+    app.innerHTML = `<div class="row"><h1>กราฟิกลงเพจ</h1><span class="sp"></span><button class="btn pri" id="png">บันทึกเป็นรูป</button></div>
+      <div class="row">
+        <label>คืน <select id="night">${nights.map(n => `<option value="${n}" ${n === night ? 'selected' : ''}>${thDate(n)}</option>`).join('')}</select></label>
+        <label>คนเล่นดีที่สุด <select id="top">${cand.map((c, i) => `<option value="${i}">${esc(c.name)} เรตติ้ง ${c.rat.toFixed(1)}</option>`).join('') || '<option value="">ไม่มีสถิติในเกม</option>'}</select></label>
+        ${[['res', 'ผลการแข่ง'], ['top', 'คนเล่นดีที่สุด'], ['table', 'ตารางคะแนน']].map(([k, l]) => `<label class="small"><input type="checkbox" data-s="${k}" ${(st['no_' + k]) ? '' : 'checked'}> ${l}</label>`).join('')}
+      </div>
+      <p class="small muted">ผลจากเว็บลีก คนเล่นดีที่สุดเลือกจากเรตติ้งในเกมเฉลี่ยของคืนนั้น เปลี่ยนคนได้ที่ช่องด้านบน รูปขนาด 1080 x 1350 ลงเพจได้เลย</p>
+      <div class="graphic" id="out"></div>`;
+    const params = () => {
+      const c = cand[+$('#top').value || 0];
+      return {logo: LOGO, night, results: st.no_res ? null : results, comp: results[0] && results[0].comp,
+        top: st.no_top || !c ? null : Object.assign({}, c, {pas: c.pa ? Math.round(c.pm / c.pa * 100) : null}),
+        table: st.no_table || !table ? null : {rows: table.rows.map(r => Object.assign({}, r, {logo: logoOf[r.name.toLowerCase()]})), ours, t: table.t, title: compLabel(byKey[keys[ki]])}};
+    };
+    const draw = () => { const o = $('#out'); o.innerHTML = ''; o.appendChild(SHEETS.matchday(params())); };
+    $('#night').onchange = e => { location.hash = '#/post/' + e.target.value; };
+    $('#top').onchange = draw;
+    $$('[data-s]').forEach(x => x.onchange = () => { st['no_' + x.dataset.s] = !x.checked; draw(); });
+    $('#png').onclick = () => SHEETS.png(SHEETS.matchday(params()), `KC ผลการแข่ง ${night}.png`).catch(err);
+    draw();
   }
 
   // พื้นหลังแบบโปสเตอร์ วาดด้วยชิ้นเดียวกับกราฟิก
