@@ -104,6 +104,8 @@
       const st = opts.state ? norm(opts.state) : load();
       if (st.day === null || (st.day && !saved.find(l => l.day === st.day))) st.day = saved.length ? saved[0].day : '';
       let tool = 'move', color = COLORS[0][0], sel = null, undo = [], drag = null, draft = null;
+      // opts.reveal = แสดงลูกศรแค่ n เส้นแรกตามลำดับที่วาด (ใช้ตอนสไลด์ให้ลูกศรโผล่ทีละเส้น)
+      let reveal = opts.reveal == null ? null : opts.reveal;
       const EDIT = /^(arrow|rect|poly|text)/;
       const thd = d => new Date(d + 'T12:00:00').toLocaleDateString('th-TH', {weekday: 'short', day: 'numeric', month: 'short'});
 
@@ -111,7 +113,7 @@
       app.innerHTML = mini ? `<div class="bstage mini"><svg class="bsvg" viewBox="${vb}"></svg></div>` : `
         ${opts.head || `<div class="row noprint"><h1>กระดาน</h1><span class="sp"></span>
           <span class="small muted">กด F หรือปุ่มเต็มจอเพื่อฉายขึ้นจอประชุม</span></div>`}
-        <div class="board" id="board">
+        <div class="board ${st.bg ? 'bgimg' : ''}" id="board">
           <div class="btools" id="btools">
             <div class="bgrp">
               ${TOOLS.map(([k, t]) => `<button class="btn sm bico" data-tool="${k}" title="${t}" aria-label="${t}"><svg viewBox="0 0 24 24">${ICO[k]}</svg></button>`).join('')}
@@ -122,21 +124,21 @@
               <button class="btn sm" id="bundo" title="ย้อนกลับ (Cmd+Z)">ย้อนกลับ</button>
               <button class="btn sm" id="bclear">ล้างที่วาดทั้งหมด</button>
             </div>
-            <div class="bgrp">
+            <div class="bgrp bpitch">
               <label class="small">ไลน์อัพ <select id="bday"><option value="">ไม่ใส่ชื่อ</option>
                 ${saved.map(l => `<option value="${l.day}">${thd(l.day)}</option>`).join('')}</select></label>
               <label class="small">คู่แข่ง <select id="bform">${Object.keys(FORMS).map(f => `<option>${f}</option>`).join('')}</select></label>
               <button class="btn sm" id="bopp">ซ่อนคู่แข่ง</button>
               <button class="btn sm" id="bnames">ซ่อนชื่อ</button>
             </div>
-            <div class="bgrp">
+            <div class="bgrp bpitch">
               <span class="small">ตาราง</span>
               <button class="btn sm" id="bgridh" title="แบ่ง 5 ช่องทาง ริมเส้น 1 ฮาล์ฟสเปซ 2 กลาง 3">แนวตั้ง</button>
               <button class="btn sm" id="bgridv" title="แบ่งโซนตามความยาวสนาม">แนวนอน</button>
             </div>
             <div class="bgrp">
-              <label class="small bsize">แม่เหล็ก <input type="range" id="bsize" min="0.6" max="1.8" step="0.05"></label>
-              <button class="btn sm" id="breset" title="วางทุกคนกลับตามแผน">จัดตามแผน</button>
+              <label class="small bsize bpitch">แม่เหล็ก <input type="range" id="bsize" min="0.6" max="1.8" step="0.05"></label>
+              <button class="btn sm bpitch" id="breset" title="วางทุกคนกลับตามแผน">จัดตามแผน</button>
               <button class="btn sm" id="bpng">บันทึกเป็นรูป</button>
               ${h.toPlan ? '<button class="btn sm" id="bplan">ส่งเข้าเกมแพลน</button>' : ''}
               <button class="btn sm pri" id="bfull" title="เต็มจอ (F)">เต็มจอ</button>
@@ -220,9 +222,15 @@
           const m = el('marker', {id: 'bh' + c.slice(1), viewBox: '0 0 10 10', refX: 7, refY: 5, markerWidth: 4, markerHeight: 4, orient: 'auto-start-reverse'}, defs);
           el('path', {d: 'M0 0L10 5L0 10z', fill: c}, m);
         }
-        el('rect', {x: -M, y: -M, width: L + 2 * M, height: Wd + 2 * M, fill: th.pitch}, svg);
-        markings(svg, th);
-        grid(svg, th);
+        // st.bg = หน้ารูปภาพในเกมแพลน: รูปแทนสนาม ไม่มีแม่เหล็ก วาดเส้นและข้อความทับได้
+        if (st.bg) {
+          el('rect', {x: -M, y: -M, width: L + 2 * M, height: Wd + 2 * M, fill: '#060a1c'}, svg);
+          el('image', {href: st.bg, x: -M, y: -M, width: L + 2 * M, height: Wd + 2 * M, preserveAspectRatio: 'xMidYMid meet'}, svg);
+        } else {
+          el('rect', {x: -M, y: -M, width: L + 2 * M, height: Wd + 2 * M, fill: th.pitch}, svg);
+          markings(svg, th);
+          grid(svg, th);
+        }
         // ไฮไลท์อยู่ใต้ทุกอย่าง
         const rects = st.rects.concat(preview && preview.rect ? [preview.rect] : []);
         rects.forEach((r, i) => {
@@ -242,7 +250,7 @@
           el('polyline', {points: pts.map(q => q.join(',')).join(' '), fill: 'none', stroke: color, 'stroke-width': 3, 'stroke-dasharray': '8 6', 'pointer-events': 'none'}, svg);
           draft.pts.forEach((q, j) => el('circle', {cx: q[0], cy: q[1], r: j ? 6 : 10, fill: j ? color : 'none', stroke: color, 'stroke-width': 3, 'pointer-events': 'none'}, svg));
         }
-        const arrows = st.arrows.concat(preview && preview.arrow ? [preview.arrow] : []);
+        const arrows = (reveal == null ? st.arrows : st.arrows.slice(0, reveal)).concat(preview && preview.arrow ? [preview.arrow] : []);
         arrows.forEach((a, i) => {
           const on = sel === 'arrow:' + i, w = 4 + s * 1.5;
           // เส้นหนาโปร่งใสไว้ให้คลิกโดนง่าย
@@ -257,22 +265,24 @@
         if (sa && sa.s === 'cross') { const m = midOf(sa); el('circle', {cx: m.x, cy: m.y, r: 10, fill: '#fff', stroke: sa.c, 'stroke-width': 4, 'data-t': 'ctrl:' + sel.split(':')[1], class: 'bhandle'}, svg); }
         const sp = sel && sel.startsWith('poly:') && st.polys[+sel.split(':')[1]];
         if (sp) sp.pts.forEach((q, j) => el('circle', {cx: q[0], cy: q[1], r: 9, fill: '#fff', stroke: sp.c, 'stroke-width': 4, 'data-t': `vert:${sel.split(':')[1]}:${j}`, class: 'bhandle'}, svg));
-        if (st.showOpp) st.opp.forEach((o, i) => {
+        if (st.showOpp && !st.bg) st.opp.forEach((o, i) => {
           const g = el('g', {transform: `translate(${o.x},${o.y}) scale(${s})`, 'data-t': 'opp:' + i, class: 'btok'}, svg);
           el('circle', {r: 21, fill: th.opp, stroke: '#0b1233', 'stroke-width': 3}, g);
           txt(g, 0, 5.5, o.lab, {'font-size': o.lab.length > 2 ? 13 : 15, 'font-weight': 800, fill: '#0b1233', 'text-anchor': 'middle', 'pointer-events': 'none'});
           if (st.showNames && o.name) tag(g, o.name, th, 26);
         });
-        st.us.forEach((u, i) => {
+        if (!st.bg) st.us.forEach((u, i) => {
           const g = el('g', {transform: `translate(${u.x},${u.y}) scale(${s})`, 'data-t': 'us:' + i, class: 'btok'}, svg);
           el('circle', {r: 23, fill: th.token, stroke: th.ring, 'stroke-width': 4}, g);
           txt(g, 0, 5.5, u.pos, {'font-size': u.pos.length > 2 ? 14 : 16, 'font-weight': 800, fill: th.ttext, 'text-anchor': 'middle', 'pointer-events': 'none'});
           const nm = st.showNames ? nameOf(u.k) : '';
           if (nm) tag(g, nm, th, 28);
         });
-        const b = el('g', {transform: `translate(${st.ball.x},${st.ball.y}) scale(${s})`, 'data-t': 'ball', class: 'btok'}, svg);
-        el('circle', {r: 11, fill: '#fff', stroke: '#111', 'stroke-width': 2}, b);
-        el('path', {d: 'M0 -4.5L4.3 -1.4L2.6 3.6H-2.6L-4.3 -1.4Z', fill: '#111', 'pointer-events': 'none'}, b);
+        if (!st.bg) {
+          const b = el('g', {transform: `translate(${st.ball.x},${st.ball.y}) scale(${s})`, 'data-t': 'ball', class: 'btok'}, svg);
+          el('circle', {r: 11, fill: '#fff', stroke: '#111', 'stroke-width': 2}, b);
+          el('path', {d: 'M0 -4.5L4.3 -1.4L2.6 3.6H-2.6L-4.3 -1.4Z', fill: '#111', 'pointer-events': 'none'}, b);
+        }
         // ข้อความอยู่บนสุด ขอบเข้มรอบตัวอักษรให้อ่านออกบนสนาม
         st.texts.forEach((x, i) => {
           const g = el('g', {'data-t': 'text:' + i, class: 'btok'}, svg);
@@ -308,7 +318,7 @@
           inp.remove();
           if (!ok || (old && s === old.s)) return draw();
           if (old) change(() => { if (s) old.s = s; else { st.texts.splice(i, 1); sel = null; } });
-          else if (s) change(() => { st.texts.push({x: at.x, y: at.y, s, c: color, z: 26}); sel = 'text:' + (st.texts.length - 1); });
+          else if (s) change(() => { st.texts.push({x: at.x, y: at.y, s, c: color, z: 26}); sel = 'text:' + (st.texts.length - 1); tool = 'move'; });
           else draw();
         };
         inp.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') fin(true); else if (e.key === 'Escape') fin(false); };
@@ -385,18 +395,18 @@
         const p = pt(ev), dx = p.x - drag.p.x, dy = p.y - drag.p.y;
         if (drag.draw === 'rect' && Math.abs(dx) > 12 && Math.abs(dy) > 12) {
           st.rects.push({x: Math.min(drag.p.x, p.x), y: Math.min(drag.p.y, p.y), w: Math.abs(dx), h: Math.abs(dy), c: color});
-          sel = 'rect:' + (st.rects.length - 1);
+          sel = 'rect:' + (st.rects.length - 1); tool = 'move';
         } else if (drag.draw && drag.draw !== 'rect' && Math.hypot(dx, dy) > 18) {
           const a = {x1: drag.p.x, y1: drag.p.y, x2: p.x, y2: p.y, s: drag.draw, c: color};
           st.arrows.push(drag.draw === 'cross' ? bend(a) : a);
-          sel = 'arrow:' + (st.arrows.length - 1);
+          sel = 'arrow:' + (st.arrows.length - 1); tool = 'move';
         }
         if (JSON.stringify(st) !== drag.before) { undo.push(drag.before); save(); }
         drag = null; draw();
       }
       function closePoly() {
         if (!draft || draft.pts.length < 3) return;
-        snap(); st.polys.push({pts: draft.pts, c: color}); sel = 'poly:' + (st.polys.length - 1);
+        snap(); st.polys.push({pts: draft.pts, c: color}); sel = 'poly:' + (st.polys.length - 1); tool = 'move';
         draft = null; save(); draw();
       }
       svg.addEventListener('dblclick', ev => {
@@ -409,7 +419,7 @@
       svg.addEventListener('pointercancel', end);
 
       const change = fn => { snap(); fn(); save(); draw(); };
-      if (mini) { draw(); return {svg, redraw: draw, state: st}; }
+      if (mini) { draw(); return {svg, redraw: draw, state: st, arrows: st.arrows.length, setReveal: n => { reveal = n; draw(); }}; }
 
       // ── ปุ่ม ──
       const setTool = k => { tool = k; draft = null; draw(); };

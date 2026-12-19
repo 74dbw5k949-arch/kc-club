@@ -260,7 +260,25 @@
   }
 
   // ── กราฟิกลงเพจแนวนอน 1600 x 900: ซ้ายผลการแข่งกับคนเล่นดีที่สุด ขวาตารางคะแนน ─────
-  // d = {logo, night, comp, cat, results[{opp, logo, gf, ga, res, time}], top{name, pos, rat, n, g, a, sh, pas, tm, sav, pm, mom}, table{rows, ours, t, title}}
+  // d = {logo, tel, night, cat, results[{opp, logo, gf, ga, res, time}], top{name, pos, rat, n, mom}, table{rows, ours}}
+  // tel = ที่อยู่โลโก้ลีก ใส่แทนชื่อรายการ
+  // ย่อตัวอักษรก่อน ถ้ายังไม่พอค่อยตัดท้าย คืน [ข้อความ, ขนาด]
+  function shrink(s, size, maxw, min) {
+    let z = size;
+    while (z > (min || size * .6) && fit(s, z, maxw).endsWith('...')) z -= 1;
+    return [fit(s, z, maxw), z];
+  }
+  function leagueLogo(svg, href, x1) {
+    if (href) el('image', {href, x: x1 - 176, y: 40, width: 168, height: 106, preserveAspectRatio: 'xMaxYMid meet'}, svg);
+  }
+  function face(svg, d, cx, cy, r, th) {
+    el('circle', {cx, cy, r: r + 3, fill: th.blue || '#2a3f9e', stroke: th.accent, 'stroke-width': Math.max(3, r / 20)}, svg);
+    // หน้าแมวประจำตัวจากโปสเตอร์ SQUAD LIST ถ้าไม่มีวาดหน้าแมวสุ่มแทน
+    if (d.face) {
+      el('image', {href: d.face, x: cx - r, y: cy - r, width: 2 * r, height: 2 * r, preserveAspectRatio: 'xMidYMid slice'}, svg);
+      el('circle', {cx, cy, r: r + 2, fill: 'none', stroke: th.accent, 'stroke-width': Math.max(4, r / 18)}, svg);
+    } else cat(svg, cx, cy + r * .12, r * .92, d.cat || 1, th);
+  }
   function matchday(d) {
     const th = theme(), W = 1600, H = 900, LX0 = 40, LX1 = d.table ? 900 : W - 40, RX0 = 940, RX1 = W - 40;
     const svg = el('svg', {viewBox: `0 0 ${W} ${H}`, xmlns: NS, 'font-family': th.font});
@@ -268,80 +286,110 @@
     const fr = DECO.frame(svg, W, H, th, 23);
     const res = d.results && d.results.length ? d.results.slice(0, 3) : null;
     const dt = new Date(d.night + 'T12:00:00').toLocaleDateString('th-TH', {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'});
-    posterHead(svg, th, {logo: d.logo, kicker: 'KC CLUB', title: res ? 'FULL TIME' : d.top ? 'TOP PERFORMANCE' : 'STANDINGS', sub: 'คืน' + dt, line: d.comp, size: 70}, LX1 + 40);
-    const head = (x0, x1, y, s) => { DECO.title(svg, x0 + 12, y, s, 36, th, {fill: th.accent, rot: -1.5}); el('path', {d: DECO.streak(x0 + 8, y + 14, x1, y + 10, 5, y + x0), fill: th.line}, svg); };
+    posterHead(svg, th, {logo: d.logo, kicker: 'KC CLUB', title: res ? 'FULL TIME' : d.top ? 'TOP PERFORMANCE' : 'STANDINGS', sub: 'คืน' + dt, size: 70}, LX1 - 150);
+    leagueLogo(svg, d.tel, LX1);
+    const head = (x0, x1, y, s, z) => { DECO.title(svg, x0 + 12, y, s, z || 36, th, {fill: th.accent, rot: -1.5}); el('path', {d: DECO.streak(x0 + 8, y + 14, x1, y + 10, 5, y + x0), fill: th.line}, svg); };
     const panel = (x0, y0, x1, y1, s) => el('path', {d: DECO.rough(x0, y0, x1 - x0, y1 - y0, s, {jag: 8, end: 14}), fill: '#04071a', stroke: 'rgba(255,255,255,.16)', 'stroke-width': 2}, svg);
     const WORD = {W: 'ชนะ', D: 'เสมอ', L: 'แพ้'}, MID = (LX0 + LX1) / 2;
 
-    // ซ้าย: ผลการแข่ง แถวละนัด แล้วคนเล่นดีที่สุดใช้ที่เหลือจนสุดภาพ
-    let y = 250;
+    // ซ้าย: ผลการแข่งตัวใหญ่ คนเล่นดีที่สุดเป็นแถบเล็กด้านล่าง
+    const TOPH = 236, yEnd = H - 44, rEnd = d.top ? yEnd - TOPH - 14 : yEnd;
     if (res) {
-      const rh = res.length > 2 ? 86 : res.length > 1 ? 100 : 116;
+      const n = res.length, rh = Math.min(140, (rEnd - 226 - (n - 1) * 12) / n), k = Math.min(1.15, rh / 100);
+      const y0 = 226 + (rEnd - 226 - n * rh - (n - 1) * 12) / 2;
       res.forEach((m, i) => {
-        const yy = y + i * (rh + 10), cy = yy + rh / 2;
+        const yy = y0 + i * (rh + 12), cy = yy + rh / 2;
         panel(LX0, yy, LX1, yy + rh, 71 + i);
-        if (d.logo) el('image', {href: d.logo, x: LX0 + 20, y: yy + 10, width: 46, height: rh - 20, preserveAspectRatio: 'xMidYMid meet'}, svg);
-        txt(svg, LX0 + 80, cy + 12, 'KC CLUB', {'font-family': th.head, 'font-style': 'italic', 'font-size': 34, 'font-weight': 800, fill: '#fff'});
-        const col = m.res === 'W' ? th.accent : m.res === 'L' ? '#e8ecf6' : th.draw || '#9aa6c8';
-        DECO.banner(svg, MID - 100, cy - 38, 200, 64, `${m.gf} - ${m.ga}`, {fill: col, color: th.accentText, size: 50, font: th.head, body: th.font, seed: 91 + i, rot: -2});
-        txt(svg, MID, cy + 44, [WORD[m.res], m.time].filter(Boolean).join('  '), {'font-size': 18, 'font-weight': 700, fill: m.res === 'W' ? th.accent : th.muted, 'text-anchor': 'middle'});
+        if (d.logo) el('image', {href: d.logo, x: LX0 + 18, y: yy + 10, width: 60 * k, height: rh - 20, preserveAspectRatio: 'xMidYMid meet'}, svg);
+        txt(svg, LX0 + 26 + 60 * k, cy + 13 * k, 'KC CLUB', {'font-family': th.head, 'font-style': 'italic', 'font-size': 38 * k, 'font-weight': 800, fill: '#fff'});
+        const col = m.res === 'W' ? th.accent : m.res === 'L' ? '#e8ecf6' : th.draw || '#9aa6c8', bw = 220 * k, bh = 74 * k;
+        DECO.banner(svg, MID - bw / 2, cy - bh / 2 - 12 * k, bw, bh, `${m.gf} - ${m.ga}`, {fill: col, color: th.accentText, size: 62 * k, font: th.head, body: th.font, seed: 91 + i, rot: -2});
+        txt(svg, MID, cy + 46 * k, [WORD[m.res], m.time].filter(Boolean).join('  '), {'font-size': 20 * k, 'font-weight': 700, fill: m.res === 'W' ? th.accent : th.muted, 'text-anchor': 'middle'});
         let ex = LX1 - 20;
-        if (m.logo) { el('image', {href: m.logo, x: ex - 58, y: cy - 29, width: 58, height: 58, preserveAspectRatio: 'xMidYMid meet'}, svg); ex -= 72; }
-        txt(svg, ex, cy + 11, fit(m.opp, 30, ex - MID - 112), {'font-family': th.head, 'font-style': 'italic', 'font-size': 30, 'font-weight': 800, fill: '#fff', 'text-anchor': 'end'});
+        if (m.logo) { el('image', {href: m.logo, x: ex - 70 * k, y: cy - 35 * k, width: 70 * k, height: 70 * k, preserveAspectRatio: 'xMidYMid meet'}, svg); ex -= 84 * k; }
+        const [on, oz] = shrink(m.opp, 40 * k, ex - MID - bw / 2 - 18, 20);
+        txt(svg, ex, cy + oz * .36, on, {'font-family': th.head, 'font-style': 'italic', 'font-size': oz, 'font-weight': 800, fill: '#fff', 'text-anchor': 'end'});
       });
-      y += res.length * (rh + 10) + 14;
     }
     if (d.top) {
-      const p = d.top, y1 = H - 44;
-      head(LX0, LX1, y + 30, 'TOP PERFORMANCE');
-      const py = y + 50, ph = y1 - py, r = Math.min(140, ph * .38), ccx = LX0 + 40 + r, ccy = py + ph / 2, mY = ccy;
+      const p = d.top, y1 = yEnd, py = y1 - TOPH + 44;
+      head(LX0, LX1, py - 16, 'TOP PERFORMANCE', 30);
+      const ph = y1 - py, r = ph * .36, ccx = LX0 + 34 + r, mY = py + ph / 2;
       panel(LX0, py, LX1, y1, 83);
-      el('circle', {cx: ccx, cy: ccy, r: r + 4, fill: th.blue || '#2a3f9e', stroke: th.accent, 'stroke-width': 6}, svg);
-      // หน้าแมวประจำตัวจากโปสเตอร์ SQUAD LIST ถ้าไม่มีวาดหน้าแมวสุ่มแทน
-      if (d.face) el('image', {href: d.face, x: ccx - r, y: ccy - r, width: 2 * r, height: 2 * r, preserveAspectRatio: 'xMidYMid slice'}, svg);
-      else cat(svg, ccx, ccy + r * .12, r * .92, d.cat || 1, th);
-      if (d.face) el('circle', {cx: ccx, cy: ccy, r: r + 2, fill: 'none', stroke: th.accent, 'stroke-width': 7}, svg);
-      const tx = ccx + r + 40, tw = LX1 - 24 - tx;
-      DECO.title(svg, tx, mY - 52, fit(p.name, 54 * .92, tw - 200), 54, th, {fill: '#fff'});
-      txt(svg, tx + 4, mY - 14, [p.pos, p.mom ? 'แมนออฟเดอะแมตช์' : ''].filter(Boolean).join('  '), {'font-size': 22, 'font-weight': 700, fill: th.accent});
-      DECO.banner(svg, LX1 - 200, mY - 128, 176, 100, p.rat.toFixed(1), {fill: th.accent, color: th.accentText, size: 72, font: th.head, body: th.font, seed: 17, rot: -3});
-      txt(svg, LX1 - 112, mY - 6, p.n > 1 ? `เรตติ้งเฉลี่ย ${p.n} นัด` : 'เรตติ้งในเกม', {'font-size': 18, 'font-weight': 700, fill: th.muted, 'text-anchor': 'middle'});
-      const gk = p.pos === 'ผู้รักษาประตู', pct = p.pas == null ? '-' : p.pas + '%';
-      const chips = gk ? [['เซฟ', p.sav], ['ส่งแม่น', pct], ['ส่งสำเร็จ', p.pm], ['ประตู', p.g]] : [['ประตู', p.g], ['แอสซิสต์', p.a], ['ยิง', p.sh], ['ส่งแม่น', pct], ['แทกเกิล', p.tm]];
-      // ช่องที่ตัวเลขยาว (เปอร์เซ็นต์) กว้างกว่าช่องอื่น
-      const cy0 = mY + 34, wt = chips.map(([l, v]) => Math.max(1, String(v).length * .55, l.length * .14)), unit = tw / wt.reduce((a, b) => a + b, 0);
-      chips.forEach(([l, v], i) => {
-        const cx = tx + wt.slice(0, i).reduce((a, b) => a + b, 0) * unit;
-        if (i) el('line', {x1: cx - 8, x2: cx - 8, y1: cy0, y2: cy0 + 80, stroke: th.line, 'stroke-width': 2}, svg);
-        txt(svg, cx + 4, cy0 + 48, v, {'font-family': th.head, 'font-style': 'italic', 'font-size': 54, 'font-weight': 800, fill: '#fff'});
-        txt(svg, cx + 4, cy0 + 78, l, {'font-size': 20, 'font-weight': 700, fill: th.muted});
-      });
+      face(svg, d, ccx, mY, r, th);
+      const tx = ccx + r + 32, tw = LX1 - 24 - tx;
+      const [pn, pz] = shrink(p.name, 42 * .92, tw, 24);
+      DECO.title(svg, tx, mY - 22, pn, pz / .92, th, {fill: '#fff'});
+      DECO.banner(svg, tx, mY - 4, 128, 76, p.rat.toFixed(1), {fill: th.accent, color: th.accentText, size: 54, font: th.head, body: th.font, seed: 17, rot: -3});
+      txt(svg, tx + 148, mY + 30, p.n > 1 ? `เรตติ้งเฉลี่ย ${p.n} นัด` : 'เรตติ้งในเกม', {'font-size': 16, 'font-weight': 700, fill: th.muted});
+      txt(svg, tx + 148, mY + 56, [p.pos, p.mom ? 'แมนออฟเดอะแมตช์' : ''].filter(Boolean).join('  '), {'font-size': 19, 'font-weight': 700, fill: th.accent});
     }
 
-    // ขวา: ตารางคะแนนทั้งลีกในคอลัมน์เดียว
+    // ขวา: ตารางคะแนนตัวใหญ่ ไม่มีชื่อรายการ
     if (d.table) {
       const rows = d.table.rows, ours = d.table.ours || new Set();
-      head(RX0, RX1, 66, 'ตารางคะแนน');
-      if (d.table.title) txt(svg, RX0 + 14, 104, fit(d.table.title, 19, RX1 - RX0 - 20), {'font-size': 19, fill: th.muted});
-      const ty = 122, RH = Math.min(54, Math.floor((H - 40 - ty - 36) / Math.max(1, rows.length)));
-      panel(RX0, ty, RX1, ty + 36 + rows.length * RH + 10, 97);
-      const C = {n: RX0 + 30, logo: RX0 + 66, name: RX0 + 94, p: RX1 - 262, w: RX1 - 216, d: RX1 - 176, l: RX1 - 136, gd: RX1 - 88, pts: RX1 - 34};
-      for (const [k, l] of [['p', 'P'], ['w', 'W'], ['d', 'D'], ['l', 'L'], ['gd', 'GD'], ['pts', 'PTS']]) txt(svg, C[k], ty + 28, l, {'font-size': 18, 'font-weight': 700, fill: th.muted, 'text-anchor': 'middle'});
-      const fs = Math.min(23, RH * .5);
+      head(RX0, RX1, 70, 'ตารางคะแนน', 44);
+      const ty = 100, RH = Math.min(58, Math.floor((H - 40 - ty - 40) / Math.max(1, rows.length)));
+      panel(RX0, ty, RX1, ty + 40 + rows.length * RH + 10, 97);
+      const C = {n: RX0 + 32, logo: RX0 + 74, name: RX0 + 106, p: RX1 - 196, gd: RX1 - 118, pts: RX1 - 42};
+      for (const [k, l] of [['p', 'P'], ['gd', 'GD'], ['pts', 'PTS']]) txt(svg, C[k], ty + 30, l, {'font-size': 21, 'font-weight': 700, fill: th.muted, 'text-anchor': 'middle'});
+      const fs = Math.min(30, RH * .56);
       rows.forEach((r, i) => {
-        const ry = ty + 36 + i * RH, mine = ours.has((r.name || '').toLowerCase()), cy = ry + RH / 2 + fs * .36, fg = mine ? th.accentText : th.text;
+        const ry = ty + 40 + i * RH, mine = ours.has((r.name || '').toLowerCase()), cy = ry + RH / 2 + fs * .36, fg = mine ? th.accentText : th.text;
         if (mine) el('path', {d: DECO.rough(RX0 - 8, ry + 2, RX1 - RX0 + 16, RH - 4, 61 + i, {jag: 5, end: 10}), fill: th.accent, transform: `rotate(-.7 ${(RX0 + RX1) / 2} ${ry + RH / 2})`}, svg);
         else if (i) el('line', {x1: RX0 + 12, x2: RX1 - 12, y1: ry, y2: ry, stroke: th.line, 'stroke-width': 1}, svg);
         txt(svg, C.n, cy, r.pos, {'font-size': fs, 'font-weight': 800, fill: fg, 'text-anchor': 'middle'});
-        const ls = Math.min(34, RH - 12);
+        const ls = Math.min(40, RH - 10);
         if (r.logo) el('image', {href: r.logo, x: C.logo - ls / 2, y: ry + (RH - ls) / 2, width: ls, height: ls, preserveAspectRatio: 'xMidYMid meet'}, svg);
-        txt(svg, C.name, cy, fit(r.name, fs, C.p - 24 - C.name), {'font-size': fs, 'font-weight': mine ? 800 : 600, fill: fg});
-        for (const k of ['p', 'w', 'd', 'l']) txt(svg, C[k], cy, r[k], {'font-size': fs - 1, fill: fg, 'text-anchor': 'middle'});
-        txt(svg, C.gd, cy, (r.gd > 0 ? '+' : '') + r.gd, {'font-size': fs - 1, fill: fg, 'text-anchor': 'middle'});
-        txt(svg, C.pts, cy, r.pts, {'font-family': th.head, 'font-style': 'italic', 'font-size': fs + 4, 'font-weight': 800, fill: mine ? fg : th.accent, 'text-anchor': 'middle'});
+        txt(svg, C.name, cy, fit(r.name, fs, C.p - 30 - C.name), {'font-size': fs, 'font-weight': mine ? 800 : 700, fill: fg});
+        txt(svg, C.p, cy, r.p, {'font-size': fs - 2, fill: fg, 'text-anchor': 'middle'});
+        txt(svg, C.gd, cy, (r.gd > 0 ? '+' : '') + r.gd, {'font-size': fs - 2, fill: fg, 'text-anchor': 'middle'});
+        txt(svg, C.pts, cy, r.pts, {'font-family': th.head, 'font-style': 'italic', 'font-size': fs + 6, 'font-weight': 800, fill: mine ? fg : th.accent, 'text-anchor': 'middle'});
       });
     }
     txt(svg, LX0 + 8, H - 14, 'ข้อมูลจาก telsuperleague.com และสถิติในเกม EA FC', {'font-size': 16, fill: th.muted});
+    fr.front();
+    return svg;
+  }
+
+  // ── อันดับนักเตะในทีม 1600 x 900: สามคอลัมน์ คอลัมน์ละ 3 อันดับ ─────────────
+  // d = {logo, tel, title, sub, cols: [{head, unit, rows: [{name, v, note, face, cat}]}]}
+  function ranks(d) {
+    const th = theme(), W = 1600, H = 900;
+    const svg = el('svg', {viewBox: `0 0 ${W} ${H}`, xmlns: NS, 'font-family': th.font});
+    el('rect', {width: W, height: H, fill: th.bg}, svg);
+    const fr = DECO.frame(svg, W, H, th, 29);
+    posterHead(svg, th, {logo: d.logo, kicker: 'KC CLUB', title: d.title || 'TOP PLAYERS', sub: d.sub, size: 70}, W - 260);
+    leagueLogo(svg, d.tel, W - 250);
+    const GAP = 28, CW = (W - 80 - 2 * GAP) / 3, PY = 270, PB = H - 44;
+    d.cols.forEach((c, ci) => {
+      const x0 = 40 + ci * (CW + GAP), x1 = x0 + CW;
+      DECO.title(svg, x0 + 12, PY - 18, c.head, 38, th, {fill: th.accent, rot: -1.5});
+      el('path', {d: DECO.streak(x0 + 8, PY - 4, x1, PY - 8, 5, x0 + ci), fill: th.line}, svg);
+      el('path', {d: DECO.rough(x0, PY + 6, CW, PB - PY - 6, 120 + ci, {jag: 8, end: 14}), fill: '#04071a', stroke: 'rgba(255,255,255,.16)', 'stroke-width': 2}, svg);
+      if (!c.rows.length) { txt(svg, (x0 + x1) / 2, PY + 200, 'ยังไม่มีข้อมูล', {'font-size': 26, fill: th.muted, 'text-anchor': 'middle'}); return; }
+      // อันดับ 1 ใหญ่ อันดับ 2 และ 3 เป็นแถว
+      const p = c.rows[0], r = 78, cx = x0 + 34 + r, cy = PY + 36 + r;
+      face(svg, p, cx, cy, r, th);
+      DECO.banner(svg, x0 + 14, cy + r - 18, 54, 46, '1', {fill: th.accent, color: th.accentText, size: 34, font: th.head, body: th.font, seed: 40 + ci, rot: -4});
+      const tx = cx + r + 26, tw = x1 - 20 - tx;
+      const [pn, pz] = shrink(p.name, 34 * .92, tw, 20);
+      DECO.title(svg, tx, cy - 18, pn, pz / .92, th, {fill: '#fff'});
+      DECO.banner(svg, tx, cy + 2, 124, 74, p.v, {fill: th.accent, color: th.accentText, size: 54, font: th.head, body: th.font, seed: 50 + ci, rot: -3});
+      txt(svg, tx + 2, cy + 104, [c.unit, p.note].filter(Boolean).join('  '), {'font-size': 18, 'font-weight': 700, fill: th.muted});
+      c.rows.slice(1, 3).forEach((q, i) => {
+        const ry = PY + 268 + i * 150, rcy = ry + 66, rr = 46;
+        el('line', {x1: x0 + 20, x2: x1 - 20, y1: ry, y2: ry, stroke: th.line, 'stroke-width': 2}, svg);
+        txt(svg, x0 + 38, rcy + 20, i + 2, {'font-family': th.head, 'font-style': 'italic', 'font-size': 56, 'font-weight': 800, fill: th.muted, 'text-anchor': 'middle'});
+        face(svg, q, x0 + 82 + rr, rcy, rr, th);
+        const nx = x0 + 82 + 2 * rr + 22, vx = x1 - 28;
+        const [qn, qz] = shrink(q.name, 28, vx - 84 - nx, 18);
+        txt(svg, nx, rcy + 4, qn, {'font-family': th.head, 'font-style': 'italic', 'font-size': qz, 'font-weight': 800, fill: '#fff'});
+        if (q.note) txt(svg, nx, rcy + 34, q.note, {'font-size': 17, 'font-weight': 700, fill: th.muted});
+        txt(svg, vx, rcy + 18, q.v, {'font-family': th.head, 'font-style': 'italic', 'font-size': 54, 'font-weight': 800, fill: th.accent, 'text-anchor': 'end'});
+      });
+    });
+    txt(svg, 48, H - 14, 'สถิติในเกม EA FC', {'font-size': 16, fill: th.muted});
     fr.front();
     return svg;
   }
@@ -450,5 +498,5 @@
     return blob;
   }
 
-  window.SHEETS = {SLOTS, lineup, shape, standings, report, matchday, num, png, toDataURL};
+  window.SHEETS = {SLOTS, lineup, shape, standings, report, matchday, ranks, num, png, toDataURL};
 })();

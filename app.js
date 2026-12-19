@@ -6,7 +6,7 @@
   const POS = ['GK', 'LCB', 'CB', 'RCB', 'LW', 'CDM', 'CM', 'RW', 'CAM', 'ST'];
   // ฉบับดูอย่างเดียวบน GitHub Pages (สร้างโดย publish.py) ตั้ง window.KC_SITE ไว้ในหน้าเว็บ อ่านจากไฟล์แทนเซิร์ฟเวอร์
   const RO = window.KC_SITE;
-  const LOGO = RO ? 'kc-logo.png' : '/static/kc-logo.png';
+  const LOGO = RO ? 'kc-logo.png' : '/static/kc-logo.png', TELLOGO = '/static/tel-logo.png';
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 
   const files = {};
@@ -63,10 +63,10 @@
   // ── หน้า ────────────────────────────────────────────────────────────
   const board = () => BOARD.page(app, RO ? {api, toast} : {api, toast, toPlan: st => sendPlan({kind: 'board', title: 'กระดาน', board: st})});
   const model = k => MODEL.page(app, {api, toast}, k);
-  const routes = RO ? {home, roster, lineup: lineupView, leave, setpieces, setpiece: setpieceView, board, model, standings, stats} : {home, roster, lineup, leave, plan, setpieces, setpiece, board, model, standings, stats, rival, scout, settings, analysis, post};
+  const routes = RO ? {home, roster, lineup: lineupView, leave, setpieces, setpiece: setpieceView, board, model, standings, stats} : {home, roster, lineup, leave, plan, setpieces, setpiece, board, model, standings, stats, rival, scout, settings, analysis, post, ranks};
   // เมนูหลักมีแค่ 4 หมวด หน้าที่เหลืออยู่ในเมนูย่อยของหมวดนั้น
   const GROUPS = {
-    home: [['lineup', 'ไลน์อัพ'], ['plan', 'เกมแพลน'], ['roster', 'รายชื่อนักเตะ'], ['leave', 'การลา'], ['standings', 'ตารางคะแนน'], ['post', 'กราฟิกลงเพจ']],
+    home: [['lineup', 'ไลน์อัพ'], ['plan', 'เกมแพลน'], ['roster', 'รายชื่อนักเตะ'], ['leave', 'การลา'], ['standings', 'ตารางคะแนน'], ['post', 'กราฟิกลงเพจ'], ['ranks', 'อันดับนักเตะ']],
     board: [['board', 'กระดาน'], ['setpieces', 'เซ็ตพีซ']],
     stats: [['stats', 'ทีมเรา'], ['rival', 'คู่แข่ง'], ['scout', 'สเกาต์'], ['analysis', 'วิเคราะห์']],
   };
@@ -83,6 +83,7 @@
     menu(routes[name] ? name : 'home');
     const nav = $('header nav'), on = $('header nav a.on');
     if (RO && on) nav.scrollLeft = on.offsetLeft - nav.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2;
+    app.ondragover = app.ondragleave = app.ondrop = null;   // หน้าเกมแพลนรับรูปที่ลากมาวาง หน้าอื่นไม่รับ
     app.innerHTML = '<p class="muted">กำลังโหลด...</p>';
     try { await (routes[name] || routes.home)(...args.map(decodeURIComponent)); }
     catch (e) { app.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
@@ -240,9 +241,26 @@
     };
   }
 
-  const planVis = (host, it, ps, onSave) => {
+  // ย่อรูปให้ด้านยาวไม่เกิน 1920 แล้วเป็น JPG ก่อนส่ง (รูปจอจาก Discord หรือเกมมักใหญ่มาก)
+  function shrinkImage(file) {
+    return new Promise((res, rej) => {
+      const u = URL.createObjectURL(file), im = new Image();
+      im.onload = () => {
+        const k = Math.min(1, 1920 / Math.max(im.naturalWidth, im.naturalHeight)), cv = document.createElement('canvas');
+        cv.width = Math.round(im.naturalWidth * k); cv.height = Math.round(im.naturalHeight * k);
+        const x = cv.getContext('2d'); x.fillStyle = '#060a1c'; x.fillRect(0, 0, cv.width, cv.height); x.drawImage(im, 0, 0, cv.width, cv.height);
+        URL.revokeObjectURL(u); res(cv.toDataURL('image/jpeg', .88));
+      };
+      im.onerror = () => { URL.revokeObjectURL(u); rej(new Error('เปิดรูปนี้ไม่ได้')); };
+      im.src = u;
+    });
+  }
+  // หน้าข้อความ: บรรทัดละข้อ ตัวใหญ่
+  const textHTML = s => (s || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => `<p>${esc(l)}</p>`).join('') || '<p class="muted">ยังไม่มีข้อความ</p>';
+  const planVis = (host, it, ps, onSave, reveal) => {
     host.innerHTML = '';
-    if (it.kind === 'board') return BOARD.page(host, {api, toast}, {mini: true, state: it.board, onSave});
+    if (it.kind === 'text') { host.innerHTML = `<div class="ptext">${textHTML(it.note)}</div>`; return Promise.resolve({svg: null}); }
+    if (it.kind === 'board') return BOARD.page(host, {api, toast}, {mini: true, state: it.board, onSave, reveal});
     host.appendChild(SP.render(it.sp, spOpts(ps)));
     return Promise.resolve({svg: host.firstChild});
   };
@@ -253,7 +271,7 @@
     if (sub === 'b') return planBoard(p, iid);
     const save = planSaver(p, t => { const e = $('#pst'); if (e) e.textContent = t; });
     app.innerHTML = `<div class="row noprint"><a class="btn sm" href="#/plan">เกมแพลนทั้งหมด</a><h1 style="margin:0" id="ph">${esc(p.title)}</h1><span class="sp"></span>
-        <span class="small muted" id="pst">บันทึกแล้ว</span><button class="btn" id="addb">เพิ่มกระดานเปล่า</button><button class="btn pri" id="show">ดูแบบสไลด์เต็มจอ</button></div>
+        <span class="small muted" id="pst">บันทึกแล้ว</span><button class="btn" id="addi">เพิ่มหน้ารูปภาพ</button><input type="file" id="addif" accept="image/*" multiple hidden><button class="btn" id="addt">เพิ่มหน้าข้อความ</button><button class="btn" id="addb">เพิ่มกระดานเปล่า</button><button class="btn pri" id="show">ดูแบบสไลด์เต็มจอ</button></div>
       <div class="card row"><label>ชื่อ <input id="pt" maxlength="80" value="${esc(p.title)}"></label><label>วันแข่ง <input type="date" id="pd" value="${p.day}"></label>
         <label>คู่แข่ง <input id="po" maxlength="60" value="${esc(p.opp)}"></label><span class="sp"></span><button class="btn danger sm" id="pdel">ลบเกมแพลน</button></div>
       <label class="f">แผนหลักของนัดนี้ (ขึ้นเป็นหน้าแรกของสไลด์)<textarea id="pn" rows="3" maxlength="4000">${esc(p.note)}</textarea></label>
@@ -271,22 +289,53 @@
       p.items.push({id: Math.random().toString(36).slice(2, 12), kind: 'board', title: 'กระดาน', note: '', board: lu});
       save(); draw();
     };
+    // หน้ารูปภาพ: กระดานที่ใช้รูปแทนสนาม วาดเส้นและข้อความทับได้ วางรูปจากคลิปบอร์ด (Cmd+V) หรือลากไฟล์มาวางก็ได้
+    const addImages = async files => {
+      const imgs = [...files].filter(f => /^image\//.test(f.type));
+      if (!imgs.length) return;
+      $('#pst').textContent = 'กำลังใส่รูป...';
+      for (const f of imgs) {
+        try {
+          const url = (await api('planimg', {method: 'POST', body: {data: await shrinkImage(f)}})).url;
+          p.items.push({id: Math.random().toString(36).slice(2, 12), kind: 'board', title: (f.name || 'รูปภาพ').replace(/\.[a-z0-9]+$/i, '').slice(0, 80) || 'รูปภาพ', note: '',
+            board: {bg: url, us: [], opp: [], ball: {x: 0, y: 0}, arrows: [], rects: [], polys: [], texts: [], size: 1.3, form: '', showOpp: false, showNames: false, day: ''}});
+        } catch (e) { err(e); }
+      }
+      save(); draw();
+    };
+    $('#addi').onclick = () => $('#addif').click();
+    $('#addif').onchange = e => { addImages(e.target.files); e.target.value = ''; };
+    const onPaste = ev => {
+      if (!location.hash.startsWith('#/plan/' + p.id) || location.hash.includes('/b/')) return document.removeEventListener('paste', onPaste);
+      if (/INPUT|TEXTAREA/.test(ev.target.tagName) && !(ev.clipboardData.files || []).length) return;
+      const fs = ev.clipboardData.files; if (fs && fs.length) { ev.preventDefault(); addImages(fs); }
+    };
+    document.addEventListener('paste', onPaste);
+    window.addEventListener('hashchange', () => document.removeEventListener('paste', onPaste), {once: true});
+    app.ondragover = ev => { if ([...ev.dataTransfer.types].includes('Files')) { ev.preventDefault(); app.classList.add('pdrop'); } };
+    app.ondragleave = ev => { if (ev.target === app) app.classList.remove('pdrop'); };
+    app.ondrop = ev => { app.classList.remove('pdrop'); if (ev.dataTransfer.files.length) { ev.preventDefault(); addImages(ev.dataTransfer.files); } };
+    $('#addt').onclick = () => {
+      p.items.push({id: Math.random().toString(36).slice(2, 12), kind: 'text', title: '3 เรื่องที่ต้องทำคืนนี้', note: '1. \n2. \n3. '});
+      save(); draw();
+      const ta = $$('.pitem textarea').pop(); if (ta) { ta.focus(); ta.setSelectionRange(3, 3); }
+    };
     $('#show').onclick = () => present(p, ps, save);
     function draw() {
       const box = $('#items');
       if (!p.items.length) { box.innerHTML = '<div class="msg">ยังไม่มีหน้า ส่งเข้ามาจากกระดาน หน้าคู่แข่ง หรือใบเซ็ตพีซ หรือกดเพิ่มกระดานเปล่า</div>'; return; }
-      box.innerHTML = p.items.map((it, i) => `<section class="card pitem" data-i="${i}">
+      box.innerHTML = p.items.map((it, i) => `<section class="card pitem ${it.kind === 'text' ? 'ptxt' : ''}" data-i="${i}">
         <div class="row"><b class="pn">${i + 1}</b><input class="ptitle" maxlength="80" value="${esc(it.title)}" aria-label="หัวข้อหน้า"><span class="sp"></span>
-          ${it.kind === 'board' ? `<a class="btn sm" href="#/plan/${p.id}/b/${it.id}">แก้กระดานแบบเต็ม</a>` : ''}
-          <button class="btn sm" data-a="png">บันทึกเป็นรูป</button><button class="btn sm" data-a="up" ${i ? '' : 'disabled'}>ขึ้น</button>
+          ${it.kind === 'board' ? `<a class="btn sm" href="#/plan/${p.id}/b/${it.id}">${it.board.bg ? 'วาดทับรูป' : 'แก้กระดานแบบเต็ม'}</a>` : ''}
+          ${it.kind === 'text' ? '' : '<button class="btn sm" data-a="png">บันทึกเป็นรูป</button>'}<button class="btn sm" data-a="up" ${i ? '' : 'disabled'}>ขึ้น</button>
           <button class="btn sm" data-a="dn" ${i < p.items.length - 1 ? '' : 'disabled'}>ลง</button><button class="btn danger sm" data-a="del">ลบ</button></div>
-        <div class="pgrid"><div><div class="pvis"></div>${it.kind === 'board' ? '<div class="small muted">ลากแม่เหล็กบนกระดานนี้ได้เลย วาดลูกศรหรือพิมพ์ข้อความใช้ปุ่มแก้กระดานแบบเต็ม</div>' : '<div class="small muted">สำเนาใบเซ็ตพีซ ณ ตอนที่ส่งมา</div>'}</div>
-          <textarea class="pnote" maxlength="4000" placeholder="โน้ตของหน้านี้ เช่น สิ่งที่อยากให้ทุกคนทำ">${esc(it.note)}</textarea></div></section>`).join('');
+        ${it.kind === 'text' ? `<div class="pgrid"><textarea class="pnote big" maxlength="4000" placeholder="บรรทัดละข้อ ขึ้นสไลด์ตัวใหญ่">${esc(it.note)}</textarea><div class="pvis"></div></div>` : `<div class="pgrid"><div><div class="pvis"></div>${it.kind === 'board' && it.board.bg ? '<div class="small muted">กดวาดทับรูปเพื่อขีดลูกศร ไฮไลท์ หรือพิมพ์ข้อความบนรูป</div>' : it.kind === 'board' ? '<div class="small muted">ลากแม่เหล็กบนกระดานนี้ได้เลย วาดลูกศรหรือพิมพ์ข้อความใช้ปุ่มแก้กระดานแบบเต็ม</div>' : '<div class="small muted">สำเนาใบเซ็ตพีซ ณ ตอนที่ส่งมา</div>'}</div>
+          <textarea class="pnote" maxlength="4000" placeholder="โน้ตของหน้านี้ เช่น สิ่งที่อยากให้ทุกคนทำ">${esc(it.note)}</textarea></div>`}</section>`).join('');
       $$('.pitem', box).forEach(sec => {
         const i = +sec.dataset.i, it = p.items[i];
         const vis = planVis($('.pvis', sec), it, ps, save);
         $('.ptitle', sec).oninput = e => { it.title = e.target.value; save(); };
-        $('.pnote', sec).oninput = e => { it.note = e.target.value; save(); };
+        $('.pnote', sec).oninput = e => { it.note = e.target.value; save(); if (it.kind === 'text') $('.pvis', sec).innerHTML = `<div class="ptext">${textHTML(it.note)}</div>`; };
         $$('[data-a]', sec).forEach(b => b.onclick = async () => {
           const a = b.dataset.a;
           if (a === 'png') { const v = await vis; SHEETS.png(v.svg, `KC ${p.title} ${i + 1}.png`, 2).catch(err); return; }
@@ -298,6 +347,7 @@
       });
     }
     draw();
+    if (sub === 'show') present(p, ps, save);
   }
 
   // แก้กระดานหนึ่งหน้าของเกมแพลนด้วยกระดานเต็ม บันทึกให้เองทุกครั้งที่แก้
@@ -312,48 +362,132 @@
 
   // สไลด์เต็มจอ ไว้แชร์หน้าจอใน Discord: หน้าแรกเป็นแผนหลัก แล้วหน้าละหนึ่งภาพพร้อมโน้ต
   // ลูกศรซ้ายขวาหรือเว้นวรรคเปลี่ยนหน้า Esc ออก แม่เหล็กยังลากได้ระหว่างนำเสนอ
+  // ลูกศรบนกระดานโผล่ทีละเส้นตามลำดับที่วาด (ปิดได้ด้วย S) ปากกาวาดทับจอ (P) ล้างที่วาด (C) ที่วาดหายเมื่อเปลี่ยนหน้า
+  const PENS = [['#f5b81c', 'ทอง'], ['#ff4d4d', 'แดง'], ['#ffffff', 'ขาว']];
   function present(p, ps, save) {
     const pages = [null, ...p.items];
-    let at = 0;
+    let at = 0, rev = null, vis = null, pen = false, ink = PENS[0][0], strokes = [], cur = null;
+    let step = localStorage.getItem('kc-step') !== '0';
     const ov = document.createElement('div');
     ov.className = 'slides';
     document.body.appendChild(ov);
     document.body.classList.add('presenting');
     const rq = ov.requestFullscreen || ov.webkitRequestFullscreen;
     if (rq) Promise.resolve(rq.call(ov)).catch(() => {});
-    const show = () => {
+    const total = () => vis && vis.arrows || 0;
+    const stepInfo = () => {
+      const e = $('.sstep', ov); if (!e) return;
+      e.textContent = step && total() ? `ลูกศร ${rev} / ${total()}` : '';
+    };
+    const show = fromBack => {
       const it = pages[at];
+      vis = null; strokes = []; cur = null;
       ov.innerHTML = `<div class="shead"><img src="${LOGO}" alt=""><b>${esc(it ? it.title : p.title)}</b><span class="sp"></span>
           <span class="muted">${esc(p.title)}</span><span class="scount">${at + 1} / ${pages.length}</span></div>
-        ${it ? `<div class="sbody ${it.note.trim() ? '' : 'wide'}"><div class="svis"></div>${it.note.trim() ? `<div class="snote">${esc(it.note)}</div>` : ''}</div>`
-          : `<div class="scover"><img src="${LOGO}" alt=""><h1>${esc(p.title)}</h1><div class="gold">${[p.day && thDate(p.day), p.opp && !p.title.toLowerCase().includes(p.opp.toLowerCase()) && 'พบ ' + esc(p.opp)].filter(Boolean).join('  ')}</div>
-            ${p.note.trim() ? `<div class="snote">${esc(p.note)}</div>` : ''}</div>`}
-        <div class="sfoot"><button class="btn sm" data-g="-1" ${at ? '' : 'disabled'}>ก่อนหน้า</button><button class="btn sm" data-g="1" ${at < pages.length - 1 ? '' : 'disabled'}>ถัดไป</button>
-          <span class="small muted">ลูกศรซ้ายขวาเปลี่ยนหน้า Esc ออก</span><span class="sp"></span><button class="btn sm" data-g="x">ออก</button></div>`;
-      if (it) planVis($('.svis', ov), it, ps, save);
-      $$('[data-g]', ov).forEach(b => b.onclick = () => b.dataset.g === 'x' ? close() : go(+b.dataset.g));
+        ${!it ? `<div class="scover"><img src="${LOGO}" alt=""><h1>${esc(p.title)}</h1><div class="gold">${[p.day && thDate(p.day), p.opp && !p.title.toLowerCase().includes(p.opp.toLowerCase()) && 'พบ ' + esc(p.opp)].filter(Boolean).join('  ')}</div>
+            ${p.note.trim() ? `<div class="snote">${esc(p.note)}</div>` : ''}</div>`
+          : it.kind === 'text' ? `<div class="stextp"><div class="ptext">${textHTML(it.note)}</div></div>`
+          : `<div class="sbody ${it.note.trim() ? '' : 'wide'}"><div class="svis"></div>${it.note.trim() ? `<div class="snote">${esc(it.note)}</div>` : ''}</div>`}
+        <canvas class="sink"></canvas>
+        <div class="sfoot"><button class="btn sm" data-g="-1" ${at ? '' : 'disabled'}>ก่อนหน้า</button><button class="btn sm" data-g="1">ถัดไป</button>
+          <span class="small gold sstep"></span>
+          <span class="sp"></span>
+          <button class="btn sm ${pen ? 'on' : ''}" data-g="pen" title="ปากกา (P)">ปากกา</button>
+          ${PENS.map(([c, n]) => `<button class="bsw ${c === ink ? 'on' : ''}" data-ink="${c}" title="${n}" style="background:${c}"></button>`).join('')}
+          <button class="btn sm" data-g="clr" title="ล้างที่วาด (C)">ล้างที่วาด</button>
+          <button class="btn sm ${step ? 'on' : ''}" data-g="step" title="ลูกศรทีละเส้น (S)">ลูกศรทีละเส้น</button>
+          <span class="small muted">ซ้ายขวาเปลี่ยนหน้า Esc ออก</span><button class="btn sm" data-g="x">ออก</button></div>`;
+      if (it && it.kind !== 'text') planVis($('.svis', ov), it, ps, save, step ? 0 : null).then(v => {
+        if (pages[at] !== it) return;
+        vis = v;
+        rev = step && total() ? (fromBack ? total() : 0) : null;
+        if (vis.setReveal) vis.setReveal(rev);
+        stepInfo();
+      });
+      $$('[data-g]', ov).forEach(b => b.onclick = () => {
+        const g = b.dataset.g;
+        if (g === 'x') close(); else if (g === 'pen') setPen(!pen); else if (g === 'clr') clearInk(); else if (g === 'step') setStep(!step); else go(+g);
+      });
+      $$('[data-ink]', ov).forEach(b => b.onclick = () => { ink = b.dataset.ink; $$('[data-ink]', ov).forEach(x => x.classList.toggle('on', x === b)); setPen(true); });
+      wireInk();
     };
-    const go = d => { const n = Math.max(0, Math.min(pages.length - 1, at + d)); if (n !== at) { at = n; show(); } };
+    // ปากกา: เก็บเส้นเป็นสัดส่วนของจอ วาดใหม่ได้เมื่อจอเปลี่ยนขนาด
+    function wireInk() {
+      const cv = $('.sink', ov);
+      cv.classList.toggle('on', pen);
+      const pos = ev => { const r = cv.getBoundingClientRect(); return [(ev.clientX - r.left) / r.width, (ev.clientY - r.top) / r.height]; };
+      cv.onpointerdown = ev => { if (!pen) return; cv.setPointerCapture(ev.pointerId); cur = {c: ink, pts: [pos(ev)]}; strokes.push(cur); paint(); };
+      cv.onpointermove = ev => { if (cur) { cur.pts.push(pos(ev)); paint(); } };
+      cv.onpointerup = cv.onpointercancel = () => { cur = null; };
+      paint();
+    }
+    function paint() {
+      const cv = $('.sink', ov); if (!cv) return;
+      const r = cv.getBoundingClientRect(), k = devicePixelRatio || 1;
+      if (cv.width !== Math.round(r.width * k) || cv.height !== Math.round(r.height * k)) { cv.width = Math.round(r.width * k); cv.height = Math.round(r.height * k); }
+      const x = cv.getContext('2d');
+      x.clearRect(0, 0, cv.width, cv.height);
+      x.lineCap = x.lineJoin = 'round';
+      strokes.forEach(sk => {
+        x.strokeStyle = sk.c; x.lineWidth = 6 * k;
+        x.shadowColor = 'rgba(0,0,0,.55)'; x.shadowBlur = 4 * k;
+        x.beginPath();
+        sk.pts.forEach(([u, v], i) => i ? x.lineTo(u * cv.width, v * cv.height) : x.moveTo(u * cv.width, v * cv.height));
+        if (sk.pts.length === 1) x.lineTo(sk.pts[0][0] * cv.width + .1, sk.pts[0][1] * cv.height);
+        x.stroke();
+      });
+    }
+    const setPen = on => { pen = on; const b = $('[data-g="pen"]', ov); if (b) b.classList.toggle('on', pen); $('.sink', ov).classList.toggle('on', pen); };
+    const clearInk = () => { strokes = []; cur = null; paint(); };
+    const setStep = on => {
+      step = on; localStorage.setItem('kc-step', on ? '1' : '0');
+      const b = $('[data-g="step"]', ov); if (b) b.classList.toggle('on', step);
+      rev = step && total() ? total() : null;
+      if (vis && vis.setReveal) vis.setReveal(rev);
+      stepInfo();
+    };
+    const go = d => {
+      // ลูกศรทีละเส้นก่อน หมดแล้วค่อยเปลี่ยนหน้า
+      if (rev != null && vis && vis.setReveal && ((d > 0 && rev < total()) || (d < 0 && rev > 0))) { rev += d; vis.setReveal(rev); stepInfo(); return; }
+      const n = Math.max(0, Math.min(pages.length - 1, at + d));
+      if (n !== at) { at = n; rev = null; show(d < 0); }
+    };
     const key = ev => {
       if (/INPUT|TEXTAREA/.test(ev.target.tagName)) return;
       if (['ArrowRight', 'PageDown', ' '].includes(ev.key)) { ev.preventDefault(); go(1); }
       else if (['ArrowLeft', 'PageUp'].includes(ev.key)) { ev.preventDefault(); go(-1); }
       else if (ev.key === 'Escape') close();
+      else if (ev.key === 'p' || ev.key === 'P') setPen(!pen);
+      else if (ev.key === 'c' || ev.key === 'C') clearInk();
+      else if (ev.key === 's' || ev.key === 'S') setStep(!step);
     };
+    const onResize = () => paint();
     function close() {
       document.removeEventListener('keydown', key, true);
+      window.removeEventListener('resize', onResize);
       ov.remove();
       document.body.classList.remove('presenting');
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-      route();
+      if (/\/show$/.test(location.hash)) location.hash = '#/plan/' + p.id; else route();
     }
     document.addEventListener('keydown', key, true);
+    window.addEventListener('resize', onResize);
     show();
+  }
+
+  // แผนคืนนี้หรือนัดถัดไปใน 7 วัน ขึ้นหน้าแรก (เฉพาะในเครื่อง)
+  function planBox(plans, now) {
+    const soon = plans.filter(x => x.day && x.day >= now && dayDiff(now, x.day) <= 7).sort((a, b) => a.day < b.day ? -1 : 1);
+    if (!soon.length) return '';
+    const d0 = soon[0].day, list = soon.filter(x => x.day === d0);
+    return `<section class="card planbox"><div class="row"><h2>${d0 === now ? 'เกมแพลนคืนนี้' : 'เกมแพลนนัดถัดไป'} <span class="small muted">${thDate(d0)}</span></h2></div>
+      ${list.map(x => `<div class="row pbrow"><b>${esc(x.title)}</b><span class="small muted">${[x.opp && !x.title.toLowerCase().includes(x.opp.toLowerCase()) && 'พบ ' + esc(x.opp), x.n + ' หน้า'].filter(Boolean).join('  ')}</span><span class="sp"></span>
+        <a class="btn sm" href="#/plan/${x.id}">เปิดแผน</a><a class="btn pri sm" href="#/plan/${x.id}/show">ดูสไลด์</a></div>`).join('')}</section>`;
   }
 
   async function home() {
     const now = today();
-    const [cfg, ps, list, cs, lv] = await Promise.all([api('settings'), api('players'), api('lineups'), getComps().catch(() => []), getLeaves()]);
+    const [cfg, ps, list, cs, lv, plans] = await Promise.all([api('settings'), api('players'), api('lineups'), getComps().catch(() => []), getLeaves(), RO ? [] : api('plans').catch(() => [])]);
     const ours = new Set([...cfg.tel_names, ...cfg.ftl_names].map(n => n.toLowerCase())), mine = n => ours.has((n || '').toLowerCase());
     const byKey = Object.fromEntries(cs.map(c => [c.key, c])), byId = Object.fromEntries(ps.map(p => [p.id, p]));
     const filled = list.filter(l => Object.keys(l.slots || {}).length).sort((a, b) => a.day < b.day ? 1 : -1);
@@ -361,6 +495,7 @@
     const day = await api('lineup/' + now).catch(() => ({match: null, auto: []}));   // ฉบับเว็บไม่มีวันที่ยังไม่จัดใบ
     app.innerHTML = `
       <div class="today" id="today"></div>
+      ${planBox(plans, now)}
       ${leaveBox(lv, now)}
       <div class="dash">
         <section class="card">
@@ -1078,14 +1213,60 @@
     return pick.map(x => Object.assign(x, {sub: x.arch, sub2: [x.real && `แข่ง ${x.real}`, x.train && `ซ้อม ${x.train}`].filter(Boolean).join(' ')}));
   }
 
+  // สร้างเกมแพลนจากหน้าคู่แข่ง เลือกได้ว่าจะเอาหน้าไหนบ้าง
+  async function planFromRival(t, mk) {
+    const sps = await api('setpieces').catch(() => []);
+    const xi = mk.xi();
+    const pages = [
+      ['key', 'คนที่ต้องระวัง', mk.key.length > 0, mk.key.length ? mk.key.length + ' คนจากสถิติในเกม' : 'ยังไม่มีข้อมูลในเกม'],
+      ['xi', 'ไลน์อัพคู่แข่ง', xi.length > 0, xi.length ? 'กระดานพร้อมแม่เหล็กคู่แข่ง ลากได้' : 'ยังไม่มีไลน์อัพในเกม'],
+      ['info', 'ข้อมูลทีม', mk.info.length > 0, mk.info.length ? 'อันดับ สถิติ และผล 5 นัดล่าสุด' : 'ไม่ได้อยู่ในรายการที่กำลังแข่ง'],
+      ['todo', '3 เรื่องที่ต้องทำคืนนี้', true, 'หน้าข้อความว่าง ไว้เขียนเอง'],
+    ];
+    const dlg = document.createElement('dialog');
+    dlg.className = 'dlg';
+    dlg.innerHTML = `<form method="dialog"><h2 style="margin:0 0 4px">สร้างเกมแพลนพบ ${esc(t.name)}</h2>
+      <div class="fields"><label class="f">ชื่อเกมแพลน<input name="ptitle" maxlength="80" value="${esc('พบ ' + t.name)}"></label>
+        <label class="f">วันแข่ง<input type="date" name="day" value="${mk.day}"></label></div>
+      <b class="small">หน้าที่จะใส่</b>
+      ${pages.map(([k, l, ok, why]) => `<label class="row" style="padding:3px 0"><input type="checkbox" name="pg" value="${k}" ${ok ? 'checked' : 'disabled'}> ${l} <span class="small muted">${why}</span></label>`).join('')}
+      ${sps.length ? `<b class="small" style="display:block;margin-top:10px">ใบเซ็ตพีซ</b><div class="spck">${sps.map(x => `<label class="row" style="padding:2px 0"><input type="checkbox" name="sp" value="${x.id}"> ${esc(spTitle(x.kind, x.title))}</label>`).join('')}</div>` : ''}
+      <div class="row" style="margin-top:16px"><button class="btn pri" value="ok">สร้าง</button><button class="btn" value="no" formnovalidate>ยกเลิก</button></div></form>`;
+    document.body.appendChild(dlg);
+    const f = dlg.querySelector('form');
+    dlg.onclose = async () => {
+      const ok = dlg.returnValue === 'ok';
+      dlg.remove();
+      if (!ok) return;
+      const id = () => Math.random().toString(36).slice(2, 12), on = new Set([...f.querySelectorAll('[name=pg]:checked')].map(x => x.value));
+      const items = [];
+      if (on.has('key')) items.push({id: id(), kind: 'text', title: 'คนที่ต้องระวัง', note: mk.key.join('\n')});
+      if (on.has('xi')) items.push({id: id(), kind: 'board', title: 'ไลน์อัพ ' + t.name, note: '', board: BOARD.rivalState(xi)});
+      if (on.has('info')) items.push({id: id(), kind: 'text', title: 'ข้อมูล ' + t.name, note: mk.info.join('\n')});
+      for (const c of f.querySelectorAll('[name=sp]:checked')) {
+        const x = sps.find(y => y.id === +c.value); if (!x) continue;
+        const data = Object.assign({items: [], arrows: [], box: {lines: []}}, x.data, {title: spTitle(x.kind, x.title)});
+        items.push({id: id(), kind: 'setpiece', title: data.title, note: '', sp: data});
+      }
+      if (on.has('todo')) items.push({id: id(), kind: 'text', title: '3 เรื่องที่ต้องทำคืนนี้', note: '1. \n2. \n3. '});
+      try {
+        const r = await api('plans', {method: 'POST', body: {title: f.ptitle.value.trim() || 'พบ ' + t.name, day: f.day.value, opp: t.name, note: '', items}});
+        location.hash = '#/plan/' + r.id;
+      } catch (e) { err(e); }
+    };
+    window.addEventListener('hashchange', () => { if (dlg.open) dlg.close('no'); }, {once: true});
+    dlg.showModal();
+  }
+
   async function rival(name) {
-    const d = await api('rival?name=' + encodeURIComponent(name || '')), t = d.team;
+    const d = await api('rival?name=' + encodeURIComponent(name || '')), t = d.team, mk = {key: [], xi: () => []};
     const grp = (l, f) => { const r = d.teams.filter(f); return r.length ? `<optgroup label="${l}">${r.map(x => `<option value="${esc(x.name)}" ${t && x.key === t.key ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>` : ''; };
     const head = `<div class="row"><h1>คู่แข่ง</h1><span class="sp"></span><label>ทีม <select id="team">${t ? '' : '<option value="">เลือกทีม</option>'}
         ${grp('ทีมเรา', x => x.ours)}${grp('รายการที่เราแข่ง', x => x.near && !x.ours)}${grp('ทีมอื่น', x => !x.near && x.ok)}${grp('ยังหาสโมสรในเกมไม่เจอ', x => !x.near && !x.ok)}</select></label>
-        ${t && t.ok ? '<button class="btn sm" id="r">ดึงใหม่</button>' : ''}</div>`;
+        ${t && t.ok ? '<button class="btn sm" id="r">ดึงใหม่</button>' : ''}${t && !RO ? '<button class="btn pri sm" id="mkplan">สร้างเกมแพลนจากทีมนี้</button>' : ''}</div>`;
     const wire = () => {
       $('#team').onchange = e => { if (e.target.value) location.hash = rvHref(e.target.value); };
+      if ($('#mkplan')) $('#mkplan').onclick = () => planFromRival(t, mk);
       if ($('#r')) $('#r').onclick = async e => {
         e.target.disabled = true; e.target.textContent = 'กำลังดึง...';
         const at = location.hash, r = await api('rival/refresh?name=' + encodeURIComponent(t.name), {method: 'POST'}).catch(x => ({err: x.message}));
@@ -1101,6 +1282,11 @@
     const low = n => (n || '').toLowerCase().replace(/[^a-z0-9ก-๙]/g, ''), isT = n => low(n) === low(t.name);
     const fx = (lg ? lg.fixtures : []).map(m => { const h = isT(m.home); return Object.assign({}, m, {opp: h ? m.away : m.home, gf: h ? m.hs : m.as, ga: h ? m.as : m.hs}); });
     const met = fx.find(m => us(m.opp) && m.played), next = fx.filter(m => us(m.opp) && !m.played).pop();
+    // ข้อมูลสำหรับปุ่มสร้างเกมแพลน เติมเพิ่มเมื่อคำนวณส่วนล่างเสร็จ
+    const RW = {W: 'ชนะ', D: 'เสมอ', L: 'แพ้'};
+    mk.day = next ? next.date : today();
+    mk.info = [row ? `อันดับ ${row.pos} ${compLabel(lg.comp)}` : '', row ? `แข่ง ${row.p} ชนะ ${row.w} เสมอ ${row.d} แพ้ ${row.l}  ได้ ${row.gf} เสีย ${row.ga}` : '',
+      ...fx.filter(m => m.played).slice(0, 5).map(m => { const r = m.gf > m.ga ? 'W' : m.gf < m.ga ? 'L' : 'D'; return `${RW[r]} ${m.gf}-${m.ga} พบ ${m.opp}`; })].filter(Boolean);
     const fxRow = m => { const r = m.gf > m.ga ? 'W' : m.gf < m.ga ? 'L' : 'D'; return `<div class="fxr"><span class="res ${r}">${RES[r]}</span><b>${m.gf} - ${m.ga}</b><span class="o">${us(m.opp) ? `<b class="gold">${esc(m.opp)}</b>` : rv(m.opp, esc(m.opp))}</span><span class="small muted">${thDate(m.date)}</span></div>`; };
     app.innerHTML = `${head}
       <div class="today rvh">${t.logo ? teamLogo(t.logo) : ''}<div class="dt"><b>${esc(t.name)}</b><span>${row ? `อันดับ ${row.pos} ${esc(compLabel(lg.comp))}` : 'ไม่ได้อยู่ในรายการที่กำลังแข่ง'}</span></div>
@@ -1135,6 +1321,7 @@
         : `รวมจากนัดแข่ง ${real.length} นัด กับซ้อม ${train.length} นัด ใต้ชื่อคือบิลด์ที่ใช้กับจำนวนนัดที่ลง ยืน ${f}`) + ' เกมบอกแค่ว่าเล่นแนวไหน ไม่บอกว่ายืนซ้ายหรือขวา';
     };
     let curXI = [];
+    mk.xi = () => curXI;
     $('#lu').onchange = drawXI; drawXI();
     $('#toplan').onclick = () => {
       const o = $('#lu').selectedOptions[0];
@@ -1172,6 +1359,7 @@
     const by = k => ppl.slice().sort((a, b) => b[k] - a[k] || b.rat - a.rat);
     add(p => `ยิง ${p.g} ประตูใน ${p.apps} นัด`, by('g'), p => p.g); add(p => `แอสซิสต์ ${p.a} ครั้งใน ${p.apps} นัด`, by('a'), p => p.a);
     add(p => `เรตติ้งเฉลี่ย ${p.rat.toFixed(2)} จาก ${p.apps} นัด`, by('rat'), p => p.apps >= 3); add(p => `แทกเกิลสำเร็จ ${p.tm} ครั้งใน ${p.apps} นัด`, by('tm'), p => p.tm);
+    mk.key = key.map(([p, w]) => `${p.name} (${p.pos}${p.arch ? ' ' + p.arch : ''}) ${w}`);
     $('#key').innerHTML = key.map(([p, w]) => `<div class="fxr"><span class="o"><b>${esc(p.name)}</b> <span class="small muted">${esc(p.pos)}${p.arch ? ' ' + esc(p.arch) : ''}</span></span><span>${w}</span></div>`).join('') || '<p class="muted">ข้อมูลยังน้อยเกินไป</p>';
 
     toggle($('#pt'), [...src.map(s => s[0]), ...(d.members.length ? ['ทั้งซีซั่น'] : [])], i => {
@@ -1493,16 +1681,12 @@
       <div class="graphic wide" id="out"></div>`;
     const params = () => {
       const c = cand[+$('#top').value || 0];
-      return {logo: LOGO, night, cat: st.cat, face: c && faces[c.ea], results: st.no_res ? null : results, comp: results[0] && results[0].comp,
+      const tel = lgN.some(m => m.key.startsWith('tel')) || eaN.some(m => /^TEL/i.test(m.comp || '')) || (!st.no_table && table && keys[ki].startsWith('tel'));
+      return {logo: LOGO, tel: tel ? TELLOGO : null, night, cat: st.cat, face: c && faces[c.ea], results: st.no_res ? null : results,
         top: st.no_top || !c ? null : Object.assign({}, c, {pas: c.pa ? Math.round(c.pm / c.pa * 100) : null}),
-        table: st.no_table || !table ? null : {rows: table.rows.map(r => Object.assign({}, r, {logo: logoOf[r.name.toLowerCase()]})), ours, t: table.t, title: compLabel(byKey[keys[ki]])}};
+        table: st.no_table || !table ? null : {rows: table.rows.map(r => Object.assign({}, r, {logo: logoOf[r.name.toLowerCase()]})), ours, t: table.t}};
     };
-    // หน้าแมวประจำตัว static/cats/<ชื่อในรายชื่อ ตัวเล็ก ไม่มีสัญลักษณ์>.png
-    const faces = {};
-    await Promise.all(cand.map(async c => {
-      const u = `/static/cats/${c.name.toLowerCase().replace(/[^a-z0-9]/g, '')}.png`;
-      if ((await fetch(u, {method: 'HEAD'}).catch(() => ({}))).ok) faces[c.ea] = u;
-    }));
+    const faces = await catFaces(cand);
     const draw = () => {
       const o = $('#out'); o.innerHTML = ''; o.appendChild(SHEETS.matchday(params()));
       $('#cat').hidden = !!faces[(cand[+$('#top').value || 0] || {}).ea];
@@ -1513,6 +1697,67 @@
     $$('[data-s]').forEach(x => x.onchange = () => { st['no_' + x.dataset.s] = !x.checked; draw(); });
     $('#png').onclick = () => SHEETS.png(SHEETS.matchday(params()), `KC ผลการแข่ง ${night}.png`).catch(err);
     draw();
+  }
+
+  // หน้าแมวประจำตัว static/cats/<ชื่อในรายชื่อ ตัวเล็ก ไม่มีสัญลักษณ์>.png คืน {ea: ที่อยู่รูป}
+  async function catFaces(list) {
+    const faces = {};
+    await Promise.all(list.map(async c => {
+      const u = `/static/cats/${c.name.toLowerCase().replace(/[^a-z0-9]/g, '')}.png`;
+      if ((await fetch(u, {method: 'HEAD'}).catch(() => ({}))).ok) faces[c.ea] = u;
+    }));
+    return faces;
+  }
+
+  // ── อันดับนักเตะในทีม: เรตติ้ง ยิง แอสซิสต์ จากสถิติในเกม เลือกรายการได้ ──────────
+  async function ranks(sel) {
+    const [ea, ps] = await Promise.all([api('ea'), api('players').catch(() => [])]);
+    const all = [...ea.matches, ...ea.league];
+    if (!all.length) { app.innerHTML = '<h1>อันดับนักเตะ</h1><div class="msg">ยังไม่มีสถิติในเกม</div>'; return; }
+    const roster = Object.fromEntries(ps.map(p => [p.id, p.name])), who = Object.fromEntries(ea.members.map(m => [m.ea, m]));
+    const nameOf = e => (who[e] && (who[e].roster_name || roster[who[e].player_id])) || e;
+    // รายการ: แต่ละรายการลีกที่จับคู่นัดได้ ลีกในเกม กระชับมิตรอื่น และทุกนัด
+    const comps = [...new Set(all.map(m => m.comp).filter(Boolean))];
+    const opts = [...comps.map(c => ['c:' + c, c, m => m.comp === c]),
+      ['league', 'ลีกในเกม Clubs', m => m.kind === 'league'],
+      ['friendly', 'กระชับมิตรอื่น ๆ', m => m.kind === 'friendly' && !m.comp],
+      ['all', 'ทุกนัด', () => true]].filter(o => all.some(o[2]));
+    const st = ranks.st = ranks.st || {min: 0};
+    const o = opts.find(x => x[0] === sel) || opts[0];
+    const ms = all.filter(o[2]).sort((a, b) => a.t - b.t);
+    const agg = {};
+    ms.forEach(m => m.players.forEach(p => {
+      const x = agg[p.ea] = agg[p.ea] || {ea: p.ea, n: 0, rat: 0, g: 0, a: 0};
+      x.n++; x.rat += p.rat || 0; x.g += p.g || 0; x.a += p.a || 0;
+    }));
+    const people = Object.values(agg).map(x => Object.assign(x, {rat: x.rat / x.n, name: nameOf(x.ea)}));
+    const most = Math.max(...people.map(x => x.n)), defMin = ms.length >= 5 ? Math.max(1, Math.round(most * .3)) : 1;
+    const minN = st.min || defMin, faces = await catFaces(people);
+    const seed = s => [...s].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) % 9973, 7) + 1;
+    const row = (x, v, note) => ({name: x.name, v, note, face: faces[x.ea], cat: seed(x.ea)});
+    const games = x => x.n + ' นัด';
+    const cols = [
+      {head: 'TOP RATING', unit: 'เรตติ้งเฉลี่ย', rows: people.filter(x => x.n >= minN).sort((a, b) => b.rat - a.rat || b.n - a.n).slice(0, 3).map(x => row(x, x.rat.toFixed(1), games(x)))},
+      {head: 'TOP SCORER', unit: 'ประตู', rows: people.filter(x => x.g).sort((a, b) => b.g - a.g || a.n - b.n).slice(0, 3).map(x => row(x, x.g, games(x)))},
+      {head: 'TOP ASSIST', unit: 'แอสซิสต์', rows: people.filter(x => x.a).sort((a, b) => b.a - a.a || a.n - b.n).slice(0, 3).map(x => row(x, x.a, games(x)))},
+    ];
+    const last = nightOf(ms[ms.length - 1].t), first = nightOf(ms[0].t);
+    const dfmt = n => new Date(n + 'T12:00:00').toLocaleDateString('th-TH', {day: 'numeric', month: 'short', year: '2-digit'});
+    const isTel = /^TEL/i.test(o[1]);
+    const params = () => ({logo: LOGO, tel: isTel ? TELLOGO : null, title: 'TOP PLAYERS',
+      sub: [isTel ? '' : o[1], `${ms.length} นัด`, first === last ? dfmt(last) : `${dfmt(first)} ถึง ${dfmt(last)}`].filter(Boolean).join('  '), cols});
+    app.innerHTML = `<div class="row"><h1>อันดับนักเตะ</h1><span class="sp"></span><button class="btn pri" id="png">บันทึกเป็นรูป</button></div>
+      <div class="row">
+        <label>รายการ <select id="comp">${opts.map(x => `<option value="${esc(x[0])}" ${x === o ? 'selected' : ''}>${esc(x[1])} (${all.filter(x[2]).length} นัด)</option>`).join('')}</select></label>
+        <label>เรตติ้งนับคนที่ลงอย่างน้อย <select id="min">${[1, 2, 3, 5, 10].concat(defMin).filter((v, i, a) => a.indexOf(v) === i && v <= Math.max(most, 1)).sort((a, b) => a - b)
+          .map(v => `<option value="${v}" ${v === minN ? 'selected' : ''}>${v} นัด</option>`).join('')}</select></label>
+      </div>
+      <p class="small muted">จากสถิติในเกม EA FC ของนัดที่เก็บไว้ อันดับ 3 คนแรกของแต่ละหมวด ยิงเท่ากันคนที่ลงน้อยกว่าอยู่ก่อน รูปแนวนอนขนาด 1600 x 900</p>
+      <div class="graphic wide" id="out"></div>`;
+    $('#out').appendChild(SHEETS.ranks(params()));
+    $('#comp').onchange = e => { st.min = 0; location.hash = '#/ranks/' + encodeURIComponent(e.target.value); };
+    $('#min').onchange = e => { st.min = +e.target.value; ranks(o[0]); };
+    $('#png').onclick = () => SHEETS.png(SHEETS.ranks(params()), `KC อันดับนักเตะ ${o[1]}.png`).catch(err);
   }
 
   // พื้นหลังแบบโปสเตอร์ วาดด้วยชิ้นเดียวกับกราฟิก
