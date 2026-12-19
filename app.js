@@ -68,13 +68,16 @@
   const GROUPS = {
     home: [['lineup', 'ไลน์อัพ'], ['plan', 'เกมแพลน'], ['roster', 'รายชื่อนักเตะ'], ['leave', 'การลา'], ['standings', 'ตารางคะแนน'], ['post', 'กราฟิกลงเพจ'], ['ranks', 'อันดับนักเตะ']],
     board: [['board', 'กระดาน'], ['setpieces', 'เซ็ตพีซ']],
-    stats: [['stats', 'ทีมเรา'], ['rival', 'คู่แข่ง'], ['scout', 'สเกาต์'], ['analysis', 'วิเคราะห์']],
+    // สถิติกับวิเคราะห์รวมเป็นแถบเดียวในหน้า (statTabs) จึงไม่มีเมนูย่อย ส่วนสเกาต์กับคู่แข่งแยกเป็นเมนูหลักของตัวเอง
+    stats: [['stats', 'สถิติ'], ['analysis', 'วิเคราะห์']],
+    scout: [['scout', 'สเกาต์'], ['rival', 'คู่แข่ง']],
   };
+  const NOSUB = ['stats'];
   function menu(name) {
     const page = name === 'setpiece' ? 'setpieces' : name;
     const g = Object.keys(GROUPS).find(k => GROUPS[k].some(x => x[0] === page)) || page;
     $$('header nav a').forEach(a => a.classList.toggle('on', a.dataset.nav === g));
-    const items = (GROUPS[g] || []).filter(x => routes[x[0]]);
+    const items = NOSUB.includes(g) ? [] : (GROUPS[g] || []).filter(x => routes[x[0]]);
     $('#sub').innerHTML = items.length > 1 ? items.map(([k, l]) => `<a href="#/${k}" class="${k === page ? 'on' : ''}">${l}</a>`).join('') : '';
   }
   async function route() {
@@ -257,8 +260,22 @@
   }
   // หน้าข้อความ: บรรทัดละข้อ ตัวใหญ่
   const textHTML = s => (s || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => `<p>${esc(l)}</p>`).join('') || '<p class="muted">ยังไม่มีข้อความ</p>';
-  const planVis = (host, it, ps, onSave, reveal) => {
+  // หน้าวิดีโอ: ไฟล์ในเครื่อง ตัดช่วงเล่นด้วยเวลาเริ่มและจบ (วินาที)
+  const mmss = v => v == null ? '' : `${Math.floor(v / 60)}:${String(Math.floor(v % 60)).padStart(2, '0')}${v % 1 ? '.' + String(Math.round(v % 1 * 10)) : ''}`;
+  const unmmss = s => { s = (s || '').trim(); if (!s) return null; const m = s.match(/^(?:(\d+):)?(\d+(?:\.\d+)?)$/); return m ? (+(m[1] || 0)) * 60 + +m[2] : undefined; };
+  function videoEl(v, big) {
+    const el = document.createElement('video');
+    el.src = v.url + (v.start != null ? `#t=${v.start}` : '');
+    el.controls = true; el.preload = 'metadata'; el.playsInline = true;
+    el.className = big ? 'svideo' : 'pvideo';
+    // เล่นถึงเวลาจบแล้วหยุด กดเล่นอีกครั้งเริ่มจากต้นช่วงใหม่
+    el.ontimeupdate = () => { if (v.end != null && el.currentTime >= v.end) { el.pause(); el.currentTime = v.end; } };
+    el.onplay = () => { if (v.end != null && el.currentTime >= v.end - .05) el.currentTime = v.start || 0; };
+    return el;
+  }
+  const planVis = (host, it, ps, onSave, reveal, big) => {
     host.innerHTML = '';
+    if (it.kind === 'video') { const el = videoEl(it.video, big); host.appendChild(el); return Promise.resolve({svg: null, video: el}); }
     if (it.kind === 'text') { host.innerHTML = `<div class="ptext">${textHTML(it.note)}</div>`; return Promise.resolve({svg: null}); }
     if (it.kind === 'board') return BOARD.page(host, {api, toast}, {mini: true, state: it.board, onSave, reveal});
     host.appendChild(SP.render(it.sp, spOpts(ps)));
@@ -271,7 +288,7 @@
     if (sub === 'b') return planBoard(p, iid);
     const save = planSaver(p, t => { const e = $('#pst'); if (e) e.textContent = t; });
     app.innerHTML = `<div class="row noprint"><a class="btn sm" href="#/plan">เกมแพลนทั้งหมด</a><h1 style="margin:0" id="ph">${esc(p.title)}</h1><span class="sp"></span>
-        <span class="small muted" id="pst">บันทึกแล้ว</span><button class="btn" id="addi">เพิ่มหน้ารูปภาพ</button><input type="file" id="addif" accept="image/*" multiple hidden><button class="btn" id="addt">เพิ่มหน้าข้อความ</button><button class="btn" id="addb">เพิ่มกระดานเปล่า</button><button class="btn pri" id="show">ดูแบบสไลด์เต็มจอ</button></div>
+        <span class="small muted" id="pst">บันทึกแล้ว</span><button class="btn" id="addi">เพิ่มหน้ารูปภาพ</button><input type="file" id="addif" accept="image/*" multiple hidden><button class="btn" id="addv">เพิ่มหน้าวิดีโอ</button><input type="file" id="addvf" accept="video/mp4,video/quicktime,video/webm" multiple hidden><button class="btn" id="addt">เพิ่มหน้าข้อความ</button><button class="btn" id="addb">เพิ่มกระดานเปล่า</button><button class="btn pri" id="show">ดูแบบสไลด์เต็มจอ</button></div>
       <div class="card row"><label>ชื่อ <input id="pt" maxlength="80" value="${esc(p.title)}"></label><label>วันแข่ง <input type="date" id="pd" value="${p.day}"></label>
         <label>คู่แข่ง <input id="po" maxlength="60" value="${esc(p.opp)}"></label><span class="sp"></span><button class="btn danger sm" id="pdel">ลบเกมแพลน</button></div>
       <label class="f">แผนหลักของนัดนี้ (ขึ้นเป็นหน้าแรกของสไลด์)<textarea id="pn" rows="3" maxlength="4000">${esc(p.note)}</textarea></label>
@@ -303,18 +320,38 @@
       }
       save(); draw();
     };
+    // หน้าวิดีโอ: ส่งไฟล์ดิบขึ้นเครื่องนี้ ไฟล์ใหญ่ใช้เวลาสักพัก
+    const VIDT = ['video/mp4', 'video/quicktime', 'video/webm'];
+    const addVideos = async files => {
+      const vs = [...files].filter(f => VIDT.includes(f.type));
+      if (!vs.length) return [...files].some(f => /^video\//.test(f.type)) && toast('รับเฉพาะวิดีโอ MP4 MOV หรือ WebM');
+      for (const f of vs) {
+        $('#pst').textContent = `กำลังใส่วิดีโอ ${Math.round(f.size / 1e6)} MB...`;
+        try {
+          const r = await fetch('/api/planvid', {method: 'POST', headers: {'Content-Type': f.type}, body: f});
+          const d = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(d.detail || 'ใส่วิดีโอไม่ได้');
+          p.items.push({id: Math.random().toString(36).slice(2, 12), kind: 'video', title: (f.name || 'วิดีโอ').replace(/\.[a-z0-9]+$/i, '').slice(0, 80) || 'วิดีโอ', note: '',
+            video: {url: d.url, start: null, end: null}});
+        } catch (e) { err(e); }
+      }
+      save(); draw();
+    };
+    const addFiles = files => { addImages(files); addVideos(files); };
+    $('#addv').onclick = () => $('#addvf').click();
+    $('#addvf').onchange = e => { addVideos(e.target.files); e.target.value = ''; };
     $('#addi').onclick = () => $('#addif').click();
     $('#addif').onchange = e => { addImages(e.target.files); e.target.value = ''; };
     const onPaste = ev => {
       if (!location.hash.startsWith('#/plan/' + p.id) || location.hash.includes('/b/')) return document.removeEventListener('paste', onPaste);
       if (/INPUT|TEXTAREA/.test(ev.target.tagName) && !(ev.clipboardData.files || []).length) return;
-      const fs = ev.clipboardData.files; if (fs && fs.length) { ev.preventDefault(); addImages(fs); }
+      const fs = ev.clipboardData.files; if (fs && fs.length) { ev.preventDefault(); addFiles(fs); }
     };
     document.addEventListener('paste', onPaste);
     window.addEventListener('hashchange', () => document.removeEventListener('paste', onPaste), {once: true});
     app.ondragover = ev => { if ([...ev.dataTransfer.types].includes('Files')) { ev.preventDefault(); app.classList.add('pdrop'); } };
     app.ondragleave = ev => { if (ev.target === app) app.classList.remove('pdrop'); };
-    app.ondrop = ev => { app.classList.remove('pdrop'); if (ev.dataTransfer.files.length) { ev.preventDefault(); addImages(ev.dataTransfer.files); } };
+    app.ondrop = ev => { app.classList.remove('pdrop'); if (ev.dataTransfer.files.length) { ev.preventDefault(); addFiles(ev.dataTransfer.files); } };
     $('#addt').onclick = () => {
       p.items.push({id: Math.random().toString(36).slice(2, 12), kind: 'text', title: '3 เรื่องที่ต้องทำคืนนี้', note: '1. \n2. \n3. '});
       save(); draw();
@@ -327,14 +364,21 @@
       box.innerHTML = p.items.map((it, i) => `<section class="card pitem ${it.kind === 'text' ? 'ptxt' : ''}" data-i="${i}">
         <div class="row"><b class="pn">${i + 1}</b><input class="ptitle" maxlength="80" value="${esc(it.title)}" aria-label="หัวข้อหน้า"><span class="sp"></span>
           ${it.kind === 'board' ? `<a class="btn sm" href="#/plan/${p.id}/b/${it.id}">${it.board.bg ? 'วาดทับรูป' : 'แก้กระดานแบบเต็ม'}</a>` : ''}
-          ${it.kind === 'text' ? '' : '<button class="btn sm" data-a="png">บันทึกเป็นรูป</button>'}<button class="btn sm" data-a="up" ${i ? '' : 'disabled'}>ขึ้น</button>
+          ${it.kind === 'text' || it.kind === 'video' ? '' : '<button class="btn sm" data-a="png">บันทึกเป็นรูป</button>'}<button class="btn sm" data-a="up" ${i ? '' : 'disabled'}>ขึ้น</button>
           <button class="btn sm" data-a="dn" ${i < p.items.length - 1 ? '' : 'disabled'}>ลง</button><button class="btn danger sm" data-a="del">ลบ</button></div>
-        ${it.kind === 'text' ? `<div class="pgrid"><textarea class="pnote big" maxlength="4000" placeholder="บรรทัดละข้อ ขึ้นสไลด์ตัวใหญ่">${esc(it.note)}</textarea><div class="pvis"></div></div>` : `<div class="pgrid"><div><div class="pvis"></div>${it.kind === 'board' && it.board.bg ? '<div class="small muted">กดวาดทับรูปเพื่อขีดลูกศร ไฮไลท์ หรือพิมพ์ข้อความบนรูป</div>' : it.kind === 'board' ? '<div class="small muted">ลากแม่เหล็กบนกระดานนี้ได้เลย วาดลูกศรหรือพิมพ์ข้อความใช้ปุ่มแก้กระดานแบบเต็ม</div>' : '<div class="small muted">สำเนาใบเซ็ตพีซ ณ ตอนที่ส่งมา</div>'}</div>
+        ${it.kind === 'text' ? `<div class="pgrid"><textarea class="pnote big" maxlength="4000" placeholder="บรรทัดละข้อ ขึ้นสไลด์ตัวใหญ่">${esc(it.note)}</textarea><div class="pvis"></div></div>` : `<div class="pgrid"><div><div class="pvis"></div>${it.kind === 'video' ? `<div class="row small pvt"><label>เล่นตั้งแต่ <input class="vt" data-k="start" value="${mmss(it.video.start)}" placeholder="ต้นคลิป"></label><button class="btn sm" data-now="start">ใช้ตอนนี้</button>
+              <label>ถึง <input class="vt" data-k="end" value="${mmss(it.video.end)}" placeholder="จบคลิป"></label><button class="btn sm" data-now="end">ใช้ตอนนี้</button></div>
+              <div class="small muted">หยุดวิดีโอตรงจังหวะที่ต้องการแล้วกดใช้ตอนนี้ หรือพิมพ์เวลาเช่น 1:25 เว้นว่างไว้คือเล่นทั้งคลิป</div>` : it.kind === 'board' && it.board.bg ? '<div class="small muted">กดวาดทับรูปเพื่อขีดลูกศร ไฮไลท์ หรือพิมพ์ข้อความบนรูป</div>' : it.kind === 'board' ? '<div class="small muted">ลากแม่เหล็กบนกระดานนี้ได้เลย วาดลูกศรหรือพิมพ์ข้อความใช้ปุ่มแก้กระดานแบบเต็ม</div>' : '<div class="small muted">สำเนาใบเซ็ตพีซ ณ ตอนที่ส่งมา</div>'}</div>
           <textarea class="pnote" maxlength="4000" placeholder="โน้ตของหน้านี้ เช่น สิ่งที่อยากให้ทุกคนทำ">${esc(it.note)}</textarea></div>`}</section>`).join('');
       $$('.pitem', box).forEach(sec => {
         const i = +sec.dataset.i, it = p.items[i];
         const vis = planVis($('.pvis', sec), it, ps, save);
         $('.ptitle', sec).oninput = e => { it.title = e.target.value; save(); };
+        if (it.kind === 'video') {
+          const setT = (k, v) => { it.video[k] = v == null ? null : Math.round(v * 10) / 10; $(`.vt[data-k="${k}"]`, sec).value = mmss(it.video[k]); save(); };
+          $$('.vt', sec).forEach(inp => inp.onchange = () => { const v = unmmss(inp.value); if (v === undefined) { toast('ใส่เวลาแบบ 1:25 หรือ 85'); inp.value = mmss(it.video[inp.dataset.k]); return; } setT(inp.dataset.k, v); });
+          $$('[data-now]', sec).forEach(b => b.onclick = async () => { const v = (await vis).video; setT(b.dataset.now, v.currentTime); });
+        }
         $('.pnote', sec).oninput = e => { it.note = e.target.value; save(); if (it.kind === 'text') $('.pvis', sec).innerHTML = `<div class="ptext">${textHTML(it.note)}</div>`; };
         $$('[data-a]', sec).forEach(b => b.onclick = async () => {
           const a = b.dataset.a;
@@ -396,10 +440,11 @@
           ${PENS.map(([c, n]) => `<button class="bsw ${c === ink ? 'on' : ''}" data-ink="${c}" title="${n}" style="background:${c}"></button>`).join('')}
           <button class="btn sm" data-g="clr" title="ล้างที่วาด (C)">ล้างที่วาด</button>
           <button class="btn sm ${step ? 'on' : ''}" data-g="step" title="ลูกศรทีละเส้น (S)">ลูกศรทีละเส้น</button>
-          <span class="small muted">ซ้ายขวาเปลี่ยนหน้า Esc ออก</span><button class="btn sm" data-g="x">ออก</button></div>`;
-      if (it && it.kind !== 'text') planVis($('.svis', ov), it, ps, save, step ? 0 : null).then(v => {
+          <span class="small muted">${it && it.kind === 'video' ? 'เว้นวรรคเล่นหรือหยุด ' : ''}ซ้ายขวาเปลี่ยนหน้า Esc ออก</span><button class="btn sm" data-g="x">ออก</button></div>`;
+      if (it && it.kind !== 'text') planVis($('.svis', ov), it, ps, save, step ? 0 : null, true).then(v => {
         if (pages[at] !== it) return;
         vis = v;
+        if (v.video) v.video.addEventListener('play', clearInk);   // เล่นต่อ ที่วาดไว้ตอนหยุดภาพหายไป
         rev = step && total() ? (fromBack ? total() : 0) : null;
         if (vis.setReveal) vis.setReveal(rev);
         stepInfo();
@@ -454,7 +499,8 @@
     };
     const key = ev => {
       if (/INPUT|TEXTAREA/.test(ev.target.tagName)) return;
-      if (['ArrowRight', 'PageDown', ' '].includes(ev.key)) { ev.preventDefault(); go(1); }
+      if (ev.key === ' ' && vis && vis.video) { ev.preventDefault(); vis.video.paused ? vis.video.play() : vis.video.pause(); }
+      else if (['ArrowRight', 'PageDown', ' '].includes(ev.key)) { ev.preventDefault(); go(1); }
       else if (['ArrowLeft', 'PageUp'].includes(ev.key)) { ev.preventDefault(); go(-1); }
       else if (ev.key === 'Escape') close();
       else if (ev.key === 'p' || ev.key === 'P') setPen(!pen);
@@ -1054,8 +1100,13 @@
   }
 
   // ── สถิติทีมเรา ─────────────────────────────────────────────────────
-  const statTabs = on => `<div class="row"><h1>สถิติทีมเรา</h1><span class="sp"></span>
-    <a class="btn ${on ? '' : 'on'}" href="#/stats">แข่งลีก</a><a class="btn ${on ? 'on' : ''}" href="#/stats/ea">ในเกม Clubs</a>`;
+  // แถบเดียวของหมวดสถิติ: ตัวเลขทีมเรา (เว็บลีก ในเกม) กับหน้าวิเคราะห์เทียบทั้งลีก
+  const statTabs = on => {
+    on = on === true ? 'ea' : on === false ? 'league' : on;
+    const t = (k, href, l) => `<a class="btn ${on === k ? 'on' : ''}" href="${href}">${l}</a>`;
+    return `<div class="row"><h1>สถิติทีมเรา</h1><span class="sp"></span>
+    ${t('league', '#/stats', 'แข่งลีก')}${t('ea', '#/stats/ea/friendly', 'ในเกม Clubs')}${RO ? '' : t('team', '#/analysis/team', 'วิเคราะห์ทีม') + t('player', '#/analysis/player', 'วิเคราะห์นักเตะ')}`;
+  };
   const EACOLS = [['name', 'นักเตะ'], ['pos', 'ตำแหน่ง'], ['apps', 'นัด', 1], ['rat', 'เรตติ้ง', 1], ['g', 'ประตู', 1], ['a', 'แอสซิสต์', 1], ['win', 'ชนะ %', 1],
                   ['sht_pct', 'ยิงแม่น %', 1], ['pas_pct', 'ส่ง %', 1], ['tck', 'แทกเกิล', 1], ['mom', 'MOM', 1]];
   const RES = {W: 'ชนะ', D: 'เสมอ', L: 'แพ้'};
@@ -1108,6 +1159,28 @@
     $$('[data-g]', host).forEach(b => b.onclick = () => show(+b.dataset.g));
     show(0);
   }
+  // สถิติทีมจากหน้า Summary ในคลิปถ่ายทอด ใช้ได้ทั้งนัดเดียวและเฉลี่ยหลายนัด
+  const VODROWS = [['ครองบอล', 'poss', '%'], ['xG', 'xg', 'x'], ['ยิง', 'shots'], ['ยิงเข้ากรอบ', 'shot_pct', '%'], ['ผ่านบอล', 'passes'], ['ส่งแม่น', 'pass_pct', '%'],
+    ['เลี้ยงผ่านสำเร็จ', 'drib_pct', '%'], ['แทกเกิล', 'tackles'], ['แทกเกิลสำเร็จ', 'tackles_won'], ['ตัดบอล', 'inter'], ['เวลาแย่งบอลคืน (วินาที)', 'recov', 's'],
+    ['เซฟ', 'saves'], ['ฟาวล์', 'fouls'], ['เตะมุม', 'corners'], ['ล้ำหน้า', 'offsides'], ['ใบเหลือง', 'yellow']];
+  function vodBox(vs, name, left) {
+    const avg = (side, k) => { const xs = vs.map(v => v[side][k]).filter(x => x != null); return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null; };
+    const many = vs.length > 1, F = (v, u) => v == null ? '-' : u === 'x' ? v.toFixed(2) : u === '%' ? Math.round(v) + '%' : many ? v.toFixed(1) : v;
+    return `<div class="eavs"><div class="h"><b>${esc(left || 'เรา')}</b><span></span><b>${esc(name)}</b></div>${VODROWS.map(([l, k, u]) => {
+      const x = avg('us', k), y = avg('them', k);
+      if (x == null && y == null) return '';
+      const t = (x || 0) + (y || 0) || 1, low = k === 'recov' || k === 'fouls' || k === 'yellow';
+      return `<div><b>${F(x, u)}</b><span>${l}<i><u style="width:${(low ? (y || 0) : (x || 0)) / t * 100}%"></u></i></span><b>${F(y, u)}</b></div>`;
+    }).join('')}</div>`;
+  }
+  const vodLink = m => `https://www.youtube.com/watch?v=${m.vod.vid}&t=${Math.max(0, Math.floor(m.vod.pos) - 3)}s`;
+  function vodCard(m) {
+    const v = m.vod;
+    if (!v) return '';
+    const warn = v.status === 'check' ? `<div class="msg err">ตัวเลขชุดนี้อ่านไม่ผ่านการเช็ก (${esc((v.why || []).join(', '))}) ดูเทียบกับภาพก่อนใช้</div>` : '';
+    return `<h3>สถิติทีมจากหน้าจอหลังเกม</h3>${warn}${vodBox([v], m.opp)}
+      <p class="small muted">อ่านจากคลิปถ่ายทอด <a href="${vodLink(m)}" target="_blank" rel="noopener">เปิดคลิปตรงหน้าสถิติ</a>${RO ? '' : ` หรือ <a href="/api/vodframe/${m.id}" target="_blank">ดูภาพที่อ่าน</a>`}</p>`;
+  }
   function versus(ms, name, left) {   // หลายนัด = เฉลี่ยต่อนัด
     const a = total(ms.flatMap(m => m.players)), b = total(ms.map(m => m.them)), deep = a.ok != null && b.ok != null, P = v => v == null ? '-' : Math.round(v) + '%';
     const N = v => ms.length > 1 ? ((v || 0) / ms.length).toFixed(1) : v;
@@ -1126,14 +1199,16 @@
     const tiles = !c ? [] : every ? [['แข่ง', c.p], ['ชนะ', c.w], ['เสมอ', c.d], ['แพ้', c.l], ['ยิงได้', c.gf], ['เสีย', c.ga], ['คลีนชีต', c.cs], ['ดิวิชั่น', c.div]]
       : [['แข่ง', ms.length], ['ชนะ', cnt('W')], ['เสมอ', cnt('D')], ['แพ้', cnt('L')], ['ยิงได้', sum('gf')], ['เสีย', sum('ga')], ['คลีนชีต', ms.filter(m => !m.ga).length]];
     const list = ms.map((m, i) => `<details data-m="${i}"><summary><span class="res ${m.res}">${RES[m.res]}</span><b>${m.gf} - ${m.ga}</b>
-        <span class="opp">${esc(m.opp)}</span>${m.comp ? `<span class="tag main">${esc(m.comp)}</span>` : ''}${m.dnf ? '<span class="tag">จบก่อนเวลา</span>' : ''}<span class="small muted">${when(m.t)}</span></summary><div></div></details>`).join('');
+        <span class="opp">${esc(m.opp)}</span>${m.vod && m.vod.us.xg != null ? `<span class="xg${m.vod.status === 'check' ? ' chk' : ''}">xG ${m.vod.us.xg.toFixed(2)} - ${m.vod.them.xg != null ? m.vod.them.xg.toFixed(2) : '?'}</span>` : ''}${m.comp ? `<span class="tag main">${esc(m.comp)}</span>` : ''}${m.dnf ? '<span class="tag">จบก่อนเวลา</span>' : ''}<span class="small muted">${when(m.t)}</span></summary><div></div></details>`).join('');
     const tab = (k, l) => `<a class="btn sm ${(every ? 'all' : lg ? '' : 'friendly') === k ? 'on' : ''}" href="#/stats/ea${k ? '/' + k : ''}">${l}</a>`;
+    // นัดแข่ง TEL/FTL เล่นในโหมด Club friendly จึงเรียกว่านัดแข่งจริง
     app.innerHTML = `${statTabs(true)}${RO ? '' : '<button class="btn sm" id="r">ดึงใหม่</button>'}</div>
-      <div class="row">${tab('', 'ลีกในเกม')}${tab('friendly', 'Club friendly')}${tab('all', 'รวมทุกโหมด')}
+      <div class="row">${tab('friendly', 'นัดแข่งจริง')}${tab('', 'ลีกในเกม')}${tab('all', 'รวมทุกโหมด')}
         <span class="sp"></span><span class="small muted">${d.t ? `ข้อมูลในเกม ณ ${when(d.t)}` : ''}</span></div>
       ${d.err ? `<div class="msg err">ดึงจาก EA ไม่ได้ (${esc(d.err)})${d.t ? ' ตัวเลขด้านล่างเป็นของที่เก็บไว้ล่าสุด' : ''}</div>` : ''}
       ${!c ? (d.err ? '' : '<div class="msg">ยังไม่มีข้อมูลจากในเกม</div>') : !every && !ms.length ? `<div class="msg">${lg ? 'ยังไม่มีแมตช์ลีกที่เก็บไว้' : 'ยังไม่มีแมตช์ Club friendly ที่เก็บไว้ แข่งจบแล้วรอสักครู่ กดดึงใหม่ก่อนไปเล่นโหมดอื่น'}</div>` : `
       <div class="eatiles" style="--n:${tiles.length}">${tiles.map(([l, v]) => `<div><b>${v}</b><span>${l}</span></div>`).join('')}</div>
+      ${(() => { const vs = ms.filter(m => m.vod && m.vod.status === 'ok').map(m => m.vod); return vs.length ? `<h2>จากหน้าจอหลังเกม <span class="small muted">เฉลี่ยต่อนัด จาก ${vs.length} นัดที่มีคลิปถ่ายทอด</span></h2><div class="card">${vodBox(vs, 'คู่แข่ง')}</div>` : ''; })()}
       ${full.length ? `<h2>ทีมเราเทียบคู่แข่ง <span class="small muted">เฉลี่ยต่อนัด จาก ${full.length} นัดที่แข่งจบ</span></h2><div class="card">${versus(full, 'คู่แข่ง')}</div>` : ''}
       <div class="row"><h2>สถิติรายคน <span class="small muted">${every ? 'ทุกโหมดรวมกัน' : `รวม ${ms.length} นัด`}</span></h2><span class="sp"></span>
         ${every || lg ? `<label class="small"><input type="checkbox" id="all" ${keepAll ? 'checked' : ''}> แสดงคนที่ไม่อยู่ในรายชื่อด้วย</label>` : ''}</div>
@@ -1151,7 +1226,7 @@
       $$('[data-m]').forEach(el => el.ontoggle = () => {
         const box = el.lastElementChild, m = ms[+el.dataset.m];
         if (!el.open || box.innerHTML) return;
-        box.innerHTML = versus([m], m.opp) + '<div></div>';
+        box.innerHTML = vodCard(m) + (m.vod ? '<h3>จาก EA</h3>' : '') + versus([m], m.opp) + '<div></div>';
         eaTable(box.lastElementChild, m.players.map(p => Object.assign(total([p]), {ea: p.ea, name: p.ea, pos: p.pos, rat: p.rat, player_id: (who[p.ea] || {}).player_id, roster_name: (who[p.ea] || {}).roster_name})), true);
       });
       const pick = mid && $(`[data-m="${ms.findIndex(m => m.id === mid)}"]`);
@@ -1511,9 +1586,7 @@
     key = key || cfg.tracked[0] || (cs.find(c => c.active) || {}).key;
     const ours = new Set([...cfg.tel_names, ...cfg.ftl_names].map(n => n.toLowerCase()));
     const go = (...parts) => { location.hash = '#/analysis/' + parts.map(x => encodeURIComponent(x || '')).join('/').replace(/\/+$/, ''); };
-    app.innerHTML = `<div class="row"><h1>วิเคราะห์</h1><span class="sp"></span>
-        <a class="btn ${kind === 'team' ? 'on' : ''}" href="#/analysis/team/${encodeURIComponent(key || '')}">ทีม</a>
-        <a class="btn ${kind === 'player' ? 'on' : ''}" href="#/analysis/player/${encodeURIComponent(key || '')}">นักเตะ</a></div>
+    app.innerHTML = `${statTabs(kind)}</div>
       <div class="card row noprint"><label>รายการแข่ง <select id="comp">${compOptions(cs, key)}</select></label>
         <span id="pick" class="row"></span><span class="sp"></span>
         <button class="btn" id="png" disabled>บันทึกเป็นรูป</button></div>

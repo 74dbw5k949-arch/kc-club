@@ -617,3 +617,13 @@ b.danger { color: var(--danger); }
 .spck { max-height: 220px; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 10px; }
 .board.bgimg .bpitch { display: none; }
 .pdrop { outline: 3px dashed var(--accent); outline-offset: 6px; }
+
+/* xG จากคลิปถ่ายทอด ในแถวแมตช์ */
+.eams .xg{font-size:12px;font-weight:600;color:var(--accent);border:1px solid currentColor;border-radius:var(--radius);padding:0 6px;white-space:nowrap}
+.eams .xg.chk{color:var(--danger)}
+
+/* หน้าวิดีโอในเกมแพลน */
+.pgrid .pvideo { width: 100%; display: block; background: #000; border-radius: var(--radius); max-height: 60vh; }
+.pvt { margin: 8px 0 4px; gap: 8px; flex-wrap: wrap; }
+.pvt .vt { width: 80px; }
+.slides .svis .svideo { width: 100%; height: 100%; max-height: calc(100vh - 140px); object-fit: contain; background: #000; display: block; }
