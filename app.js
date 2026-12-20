@@ -364,7 +364,7 @@
       box.innerHTML = p.items.map((it, i) => `<section class="card pitem ${it.kind === 'text' ? 'ptxt' : ''}" data-i="${i}">
         <div class="row"><b class="pn">${i + 1}</b><input class="ptitle" maxlength="80" value="${esc(it.title)}" aria-label="หัวข้อหน้า"><span class="sp"></span>
           ${it.kind === 'board' ? `<a class="btn sm" href="#/plan/${p.id}/b/${it.id}">${it.board.bg ? 'วาดทับรูป' : 'แก้กระดานแบบเต็ม'}</a>` : ''}
-          ${it.kind === 'text' || it.kind === 'video' ? '' : '<button class="btn sm" data-a="png">บันทึกเป็นรูป</button>'}<button class="btn sm" data-a="up" ${i ? '' : 'disabled'}>ขึ้น</button>
+          ${it.kind === 'text' || it.kind === 'video' ? '' : '<button class="btn sm" data-a="png">บันทึกเป็นรูป</button>'}<button class="btn sm" data-a="dup" title="ทำสำเนาหน้านี้ต่อท้ายหน้านี้">คัดลอก</button><button class="btn sm" data-a="up" ${i ? '' : 'disabled'}>ขึ้น</button>
           <button class="btn sm" data-a="dn" ${i < p.items.length - 1 ? '' : 'disabled'}>ลง</button><button class="btn danger sm" data-a="del">ลบ</button></div>
         ${it.kind === 'text' ? `<div class="pgrid"><textarea class="pnote big" maxlength="4000" placeholder="บรรทัดละข้อ ขึ้นสไลด์ตัวใหญ่">${esc(it.note)}</textarea><div class="pvis"></div></div>` : `<div class="pgrid"><div><div class="pvis"></div>${it.kind === 'video' ? `<div class="row small pvt"><label>เล่นตั้งแต่ <input class="vt" data-k="start" value="${mmss(it.video.start)}" placeholder="ต้นคลิป"></label><button class="btn sm" data-now="start">ใช้ตอนนี้</button>
               <label>ถึง <input class="vt" data-k="end" value="${mmss(it.video.end)}" placeholder="จบคลิป"></label><button class="btn sm" data-now="end">ใช้ตอนนี้</button></div>
@@ -383,6 +383,15 @@
         $$('[data-a]', sec).forEach(b => b.onclick = async () => {
           const a = b.dataset.a;
           if (a === 'png') { const v = await vis; SHEETS.png(v.svg, `KC ${p.title} ${i + 1}.png`, 2).catch(err); return; }
+          if (a === 'dup') {   // สำเนาทั้งหน้า (กระดาน ลูกศร โน้ต) วางต่อจากหน้าเดิม รูปและวิดีโอใช้ไฟล์เดียวกัน
+            const c = JSON.parse(JSON.stringify(it));
+            c.id = Math.random().toString(36).slice(2, 12);
+            c.title = ((it.title || 'หน้า ' + (i + 1)) + ' (สำเนา)').slice(0, 80);
+            p.items.splice(i + 1, 0, c);
+            save(); draw();
+            const ns = $(`.pitem[data-i="${i + 1}"]`); if (ns) ns.scrollIntoView({behavior: 'smooth', block: 'start'});
+            return;
+          }
           if (a === 'del' && !confirm(`ลบหน้า ${it.title || i + 1}?`)) return;
           if (a === 'del') p.items.splice(i, 1);
           else { const j = a === 'up' ? i - 1 : i + 1; [p.items[i], p.items[j]] = [p.items[j], p.items[i]]; }
