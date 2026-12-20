@@ -63,7 +63,7 @@
   // ── หน้า ────────────────────────────────────────────────────────────
   const board = () => BOARD.page(app, RO ? {api, toast} : {api, toast, toPlan: st => sendPlan({kind: 'board', title: 'กระดาน', board: st})});
   const model = k => MODEL.page(app, {api, toast}, k);
-  const routes = RO ? {home, roster, lineup: lineupView, leave, setpieces, setpiece: setpieceView, board, model, standings, stats} : {home, roster, lineup, leave, plan, setpieces, setpiece, board, model, standings, stats, rival, scout, settings, analysis, post, ranks};
+  const routes = RO ? {home, roster, lineup: lineupView, leave, setpieces, setpiece: setpieceView, board, model, standings, stats, analysis} : {home, roster, lineup, leave, plan, setpieces, setpiece, board, model, standings, stats, rival, scout, settings, analysis, post, ranks};
   // เมนูหลักมีแค่ 4 หมวด หน้าที่เหลืออยู่ในเมนูย่อยของหมวดนั้น
   const GROUPS = {
     home: [['lineup', 'ไลน์อัพ'], ['plan', 'เกมแพลน'], ['roster', 'รายชื่อนักเตะ'], ['leave', 'การลา'], ['standings', 'ตารางคะแนน'], ['post', 'กราฟิกลงเพจ'], ['ranks', 'อันดับนักเตะ']],
@@ -1114,7 +1114,7 @@
     on = on === true ? 'ea' : on === false ? 'league' : on;
     const t = (k, href, l) => `<a class="btn ${on === k ? 'on' : ''}" href="${href}">${l}</a>`;
     return `<div class="row"><h1>สถิติทีมเรา</h1><span class="sp"></span>
-    ${t('league', '#/stats', 'แข่งลีก')}${t('ea', '#/stats/ea/friendly', 'ในเกม Clubs')}${RO ? '' : t('team', '#/analysis/team', 'วิเคราะห์ทีม') + t('player', '#/analysis/player', 'วิเคราะห์นักเตะ')}`;
+    ${t('league', '#/stats', 'แข่งลีก')}${t('ea', '#/stats/ea/friendly', 'ในเกม Clubs')}${t('team', '#/analysis/team', 'วิเคราะห์ทีม') + t('player', '#/analysis/player', 'วิเคราะห์นักเตะ')}`;
   };
   const EACOLS = [['name', 'นักเตะ'], ['pos', 'ตำแหน่ง'], ['apps', 'นัด', 1], ['rat', 'เรตติ้ง', 1], ['g', 'ประตู', 1], ['a', 'แอสซิสต์', 1], ['win', 'ชนะ %', 1],
                   ['sht_pct', 'ยิงแม่น %', 1], ['pas_pct', 'ส่ง %', 1], ['tck', 'แทกเกิล', 1], ['mom', 'MOM', 1]];
@@ -1591,6 +1591,10 @@
   // #/analysis/team/<key>/<ทีม>   #/analysis/player/<key>/<ea>|<ทีม>/<ea2>|<ทีม2>
   async function analysis(kind, key, a, b) {
     kind = kind === 'player' ? 'player' : 'team';
+    // เว็บทีม: อ่านจากไฟล์ที่ publish.py เตรียมไว้ มีแค่ทีมเรากับนักเตะทีมเรา
+    const AN = RO ? await api('analysis') : null;
+    const roGet = (kind2, k, id) => { const v = ((AN || {})[kind2] || {})[k]; const r = id === undefined ? v : (v || {})[id];
+      if (!r) throw new Error('ไม่มีข้อมูลนี้บนเว็บทีม'); return r; };
     const [cfg, cs] = await Promise.all([api('settings'), getComps()]);
     key = key || cfg.tracked[0] || (cs.find(c => c.active) || {}).key;
     const ours = new Set([...cfg.tel_names, ...cfg.ftl_names].map(n => n.toLowerCase()));
@@ -1611,7 +1615,7 @@
     };
 
     if (kind === 'team') {
-      const d = await api(`analysis/team?key=${encodeURIComponent(key)}&team=${encodeURIComponent(a || '')}`);
+      const d = RO ? roGet('team', key) : await api(`analysis/team?key=${encodeURIComponent(key)}&team=${encodeURIComponent(a || '')}`);
       $('#pick').innerHTML = `<label>ทีม <select id="team">${d.teams.map(t =>
         `<option ${d.team && t === d.team.name ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
       $('#team').onchange = e => go('team', key, e.target.value);
@@ -1636,7 +1640,7 @@
       return;
     }
 
-    const list = await api('analysis/players?key=' + encodeURIComponent(key));
+    const list = RO ? roGet('players', key) : await api('analysis/players?key=' + encodeURIComponent(key));
     const [ea, club] = (a || '').split('|'), [ea2, club2] = (b || '').split('|');
     const mine = list.players.filter(p => ours.has(p.club.toLowerCase()));
     const rest = list.players.filter(p => !ours.has(p.club.toLowerCase()));
@@ -1657,7 +1661,7 @@
       : 'TEL ให้แต่ยอดรวมทั้งรายการ ไม่มีจำนวนนัด ตัวเลขรวมจึงขึ้นกับจำนวนนัดที่ลงด้วย ค่าที่เป็น % และเรตติ้งเทียบได้ตรงกว่า');
     if (!list.players.length) { $('#out').innerHTML = '<div class="msg">รายการนี้ยังไม่มีสถิตินักเตะ ลีกจะลงสถิติหลังแข่ง</div>'; return; }
     if (!ea) { $('#out').innerHTML = `<div class="msg">เลือกนักเตะจากช่องด้านบน${mine.length ? '' : ' (ยังไม่มีสถิติของทีมเราในรายการนี้ ดูนักเตะทีมอื่นได้)'}</div>`; return; }
-    const d = await api(`analysis/player?key=${encodeURIComponent(key)}&ea=${encodeURIComponent(ea)}&club=${encodeURIComponent(club || '')}` +
+    const d = RO ? roGet('player', key, ea + '|' + (club || '') + (ea2 ? '~' + ea2 + '|' + (club2 || '') : '')) : await api(`analysis/player?key=${encodeURIComponent(key)}&ea=${encodeURIComponent(ea)}&club=${encodeURIComponent(club || '')}` +
                         (ea2 ? `&ea2=${encodeURIComponent(ea2)}&club2=${encodeURIComponent(club2 || '')}` : ''));
     if (!d.player) { $('#out').innerHTML = '<div class="msg">ไม่พบนักเตะคนนี้</div>'; return; }
     const p = d.player, o = d.other;
