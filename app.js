@@ -1114,7 +1114,7 @@
     on = on === true ? 'ea' : on === false ? 'league' : on;
     const t = (k, href, l) => `<a class="btn ${on === k ? 'on' : ''}" href="${href}">${l}</a>`;
     return `<div class="row"><h1>สถิติทีมเรา</h1><span class="sp"></span>
-    ${t('league', '#/stats', 'แข่งลีก')}${t('ea', '#/stats/ea/friendly', 'ในเกม Clubs')}${t('team', '#/analysis/team', 'วิเคราะห์ทีม') + t('player', '#/analysis/player', 'วิเคราะห์นักเตะ')}`;
+    ${t('league', '#/stats', 'แข่งลีก')}${t('match', '#/stats/match', 'รายคนรายนัด')}${t('ea', '#/stats/ea/friendly', 'ในเกม Clubs')}${t('team', '#/analysis/team', 'วิเคราะห์ทีม') + t('player', '#/analysis/player', 'วิเคราะห์นักเตะ')}`;
   };
   const EACOLS = [['name', 'นักเตะ'], ['pos', 'ตำแหน่ง'], ['apps', 'นัด', 1], ['rat', 'เรตติ้ง', 1], ['g', 'ประตู', 1], ['a', 'แอสซิสต์', 1], ['win', 'ชนะ %', 1],
                   ['sht_pct', 'ยิงแม่น %', 1], ['pas_pct', 'ส่ง %', 1], ['tck', 'แทกเกิล', 1], ['mom', 'MOM', 1]];
@@ -1249,7 +1249,37 @@
       if (!n.err) toast(n.t === d.t ? 'เพิ่งดึงไปไม่ถึง 15 นาที ใช้ข้อมูลเดิม' : 'ดึงใหม่แล้ว');
     };
   }
+  // สถิติรายคนของนัดแข่งจริงทีละนัด เรียงช่องตามที่เว็บลีกใช้ ไว้ให้คนกรอกเปิดดูหรือคัดลอก
+  const MCOLS = [['pos', 'ตำแหน่ง'], ['rat', 'เรตติ้ง'], ['g', 'ประตู'], ['a', 'แอสซิสต์'], ['sh', 'ยิง'], ['sh_pct', 'ยิงแม่น %'], ['pas', 'ส่ง'], ['pas_pct', 'ส่งแม่น %'],
+    ['tck', 'แทกเกิล'], ['tck_pct', 'แทกเกิล %'], ['sav', 'เซฟ']];
+  const MCOLS2 = [['drb', 'เลี้ยง'], ['drb_pct', 'เลี้ยงสำเร็จ %'], ['won', 'ได้บอล'], ['lost', 'เสียบอล'], ['foul', 'ฟาวล์'], ['off', 'ล้ำหน้า'], ['min', 'นาที'], ['dist', 'ระยะวิ่ง (กม.)'], ['spr', 'สปรินต์ (กม.)']];
+  async function matchStats(mid) {
+    const d = await api('ea'), ms = d.matches.filter(m => m.comp && m.players.length), m = ms.find(x => x.id === mid) || ms[0];
+    const head = `${statTabs('match')}</div>`;
+    if (!m) { app.innerHTML = head + '<div class="msg">ยังไม่มีนัดแข่งที่เก็บสถิติไว้</div>'; return; }
+    const pct = (a, b) => b ? Math.round(a / b * 100) : 0;
+    const order = ['GK', 'LCB', 'CB', 'RCB', 'LM', 'LCM', 'RCM', 'RM', 'LAM', 'RAM', 'ST', 'ผู้รักษาประตู', 'กองหลัง', 'กองกลาง', 'กองหน้า'];
+    const rows = m.players.map(p => Object.assign({ea: p.ea, pos: p.pos, rat: p.rat, g: p.g, a: p.a, sh: p.sh, pas: p.pa, pas_pct: pct(p.pm, p.pa), tck: p.ta, tck_pct: pct(p.tm, p.ta),
+      sav: p.sav, min: Math.round(p.sec / 60), mom: p.mom}, (m.perf || {})[p.ea])).sort((x, y) => order.indexOf(x.pos) - order.indexOf(y.pos));
+    const cols = m.perf ? [...MCOLS, ...MCOLS2] : MCOLS;
+    const val = (r, k) => r[k] == null ? '-' : k === 'rat' || k === 'dist' || k === 'spr' ? r[k].toFixed(1) : r[k];
+    app.innerHTML = `${head}
+      <div class="card row"><label>นัดแข่ง <select id="mt">${ms.map(x => `<option value="${x.id}" ${x === m ? 'selected' : ''}>${esc(`${thDate(nightOf(x.t))}  พบ ${x.opp}  ${x.gf}-${x.ga}`)}</option>`).join('')}</select></label>
+        <span class="sp"></span><button class="btn pri" id="cp">คัดลอกทั้งตาราง</button></div>
+      <h2><span class="res ${m.res}">${RES[m.res]}</span> KC CLUB ${m.gf} - ${m.ga} ${esc(m.opp)} <span class="small muted">${esc(m.comp)} ${when(m.t)}</span></h2>
+      <div class="tablewrap"><table class="t mstat"><thead><tr><th>EA ID</th>${cols.map(([k, l]) => `<th class="${k === 'pos' ? '' : 'n'}">${l}</th>`).join('')}</tr></thead>
+        <tbody>${rows.map(r => `<tr><td><b>${esc(r.ea)}</b>${r.mom ? ' <span class="tag main">MOM</span>' : ''}</td>${cols.map(([k]) => `<td class="${k === 'pos' ? '' : 'n'}">${esc(val(r, k))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+      <p class="small muted">${m.perf ? 'ตัวเลขจากหน้า Player Performance ในเกมหลังแข่งจบ' : 'ตัวเลขจาก EA ซึ่งไม่ให้ความแม่นยำการยิง และอาจต่างจากหน้าจอในเกมเล็กน้อย'} ช่องส่งกับแทกเกิลคือจำนวนครั้งทั้งหมด ส่วน % คือที่สำเร็จ</p>`;
+    $('#mt').onchange = e => { location.hash = '#/stats/match/' + e.target.value; };
+    $('#cp').onclick = async () => {
+      try {
+        await navigator.clipboard.writeText([['EA ID', ...cols.map(c => c[1])], ...rows.map(r => [r.ea, ...cols.map(([k]) => val(r, k))])].map(l => l.join('\t')).join('\n'));
+        toast('คัดลอกแล้ว วางลง Excel หรือ Google Sheets ได้เลย');
+      } catch (e) { toast('คัดลอกไม่ได้ ลองลากเลือกตารางแทน'); }
+    };
+  }
   async function stats(tab, mode, mid) {
+    if (tab === 'match') return matchStats(mode);
     if (tab === 'ea') return eaStats(mode, false, mid);
     const d = await api('ourstats');
     app.innerHTML = `${statTabs(false)}${RO ? '' : '<button class="btn sm" id="r">ดึงใหม่</button>'}</div>

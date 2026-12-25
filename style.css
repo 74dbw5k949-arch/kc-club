@@ -627,3 +627,5 @@ b.danger { color: var(--danger); }
 .pvt { margin: 8px 0 4px; gap: 8px; flex-wrap: wrap; }
 .pvt .vt { width: 80px; }
 .slides .svis .svideo { width: 100%; height: 100%; max-height: calc(100vh - 140px); object-fit: contain; background: #000; display: block; }
+
+.mstat th:first-child, .mstat td:first-child { position: sticky; left: 0; background: var(--surface); z-index: 1; }
