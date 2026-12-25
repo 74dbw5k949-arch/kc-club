@@ -286,7 +286,7 @@
     const fr = DECO.frame(svg, W, H, th, 23);
     const res = d.results && d.results.length ? d.results.slice(0, 3) : null;
     const dt = new Date(d.night + 'T12:00:00').toLocaleDateString('th-TH', {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'});
-    posterHead(svg, th, {logo: d.logo, kicker: 'KC CLUB', title: res ? 'FULL TIME' : d.top ? 'TOP PERFORMANCE' : 'STANDINGS', sub: 'คืน' + dt, size: 70}, LX1 - 150);
+    posterHead(svg, th, {logo: d.logo, kicker: 'KC CLUB', title: res ? (res.every(m => m.post) ? 'POSTPONED' : 'FULL TIME') : d.top ? 'TOP PERFORMANCE' : 'STANDINGS', sub: d.md ? d.md + '  ' + new Date(d.night + 'T12:00:00').toLocaleDateString('th-TH', {day: 'numeric', month: 'short', year: 'numeric'}) : 'คืน' + dt, size: 70}, LX1 - 150);
     leagueLogo(svg, d.tel, LX1);
     const head = (x0, x1, y, s, z) => { DECO.title(svg, x0 + 12, y, s, z || 36, th, {fill: th.accent, rot: -1.5}); el('path', {d: DECO.streak(x0 + 8, y + 14, x1, y + 10, 5, y + x0), fill: th.line}, svg); };
     const panel = (x0, y0, x1, y1, s) => el('path', {d: DECO.rough(x0, y0, x1 - x0, y1 - y0, s, {jag: 8, end: 14}), fill: '#04071a', stroke: 'rgba(255,255,255,.16)', 'stroke-width': 2}, svg);
@@ -302,9 +302,9 @@
         panel(LX0, yy, LX1, yy + rh, 71 + i);
         if (d.logo) el('image', {href: d.logo, x: LX0 + 18, y: yy + 10, width: 60 * k, height: rh - 20, preserveAspectRatio: 'xMidYMid meet'}, svg);
         txt(svg, LX0 + 26 + 60 * k, cy + 13 * k, 'KC CLUB', {'font-family': th.head, 'font-style': 'italic', 'font-size': 38 * k, 'font-weight': 800, fill: '#fff'});
-        const col = m.res === 'W' ? th.accent : m.res === 'L' ? '#e8ecf6' : th.draw || '#9aa6c8', bw = 220 * k, bh = 74 * k;
-        DECO.banner(svg, MID - bw / 2, cy - bh / 2 - 12 * k, bw, bh, `${m.gf} - ${m.ga}`, {fill: col, color: th.accentText, size: 62 * k, font: th.head, body: th.font, seed: 91 + i, rot: -2});
-        txt(svg, MID, cy + 46 * k, [WORD[m.res], m.time].filter(Boolean).join('  '), {'font-size': 20 * k, 'font-weight': 700, fill: m.res === 'W' ? th.accent : th.muted, 'text-anchor': 'middle'});
+        const col = m.post ? '#9aa6c8' : m.res === 'W' ? th.accent : m.res === 'L' ? '#e8ecf6' : th.draw || '#9aa6c8', bw = 220 * k, bh = 74 * k;
+        DECO.banner(svg, MID - bw / 2, cy - bh / 2 - 12 * k, bw, bh, m.post ? 'เลื่อนการแข่ง' : `${m.gf} - ${m.ga}`, {fill: col, color: th.accentText, size: (m.post ? 32 : 62) * k, font: th.head, body: th.font, seed: 91 + i, rot: -2});
+        txt(svg, MID, cy + 46 * k, [m.md ? 'MD' + m.md : '', m.post ? 'รอวันแข่งใหม่' : WORD[m.res], m.post ? '' : m.time].filter(Boolean).join('  '), {'font-size': 20 * k, 'font-weight': 700, fill: m.res === 'W' ? th.accent : th.muted, 'text-anchor': 'middle'});
         let ex = LX1 - 20;
         if (m.logo) { el('image', {href: m.logo, x: ex - 70 * k, y: cy - 35 * k, width: 70 * k, height: 70 * k, preserveAspectRatio: 'xMidYMid meet'}, svg); ex -= 84 * k; }
         const [on, oz] = shrink(m.opp, 40 * k, ex - MID - bw / 2 - 18, 20);
