@@ -286,7 +286,7 @@
     const fr = DECO.frame(svg, W, H, th, 23);
     const res = d.results && d.results.length ? d.results.slice(0, 3) : null;
     const dt = new Date(d.night + 'T12:00:00').toLocaleDateString('th-TH', {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'});
-    posterHead(svg, th, {logo: d.logo, kicker: 'KC CLUB', title: res ? (res.every(m => m.post) ? 'POSTPONED' : 'FULL TIME') : d.top ? 'TOP PERFORMANCE' : 'STANDINGS', sub: d.md ? d.md + '  ' + new Date(d.night + 'T12:00:00').toLocaleDateString('th-TH', {day: 'numeric', month: 'short', year: 'numeric'}) : 'คืน' + dt, size: 70}, LX1 - 150);
+    posterHead(svg, th, {logo: d.logo, kicker: 'KC CLUB', title: d.week ? 'WEEK ' + d.week : res ? (res.every(m => m.post) ? 'POSTPONED' : 'FULL TIME') : d.top ? 'TOP PERFORMANCE' : 'STANDINGS', sub: d.md ? d.md + '  ' + [...(d.dates && d.dates.length > 1 ? [new Date(d.dates[0] + 'T12:00:00').toLocaleDateString('th-TH', d.dates[0].slice(0, 7) === d.night.slice(0, 7) ? {day: 'numeric'} : {day: 'numeric', month: 'short'})] : []), new Date(d.night + 'T12:00:00').toLocaleDateString('th-TH', {day: 'numeric', month: 'short'})].join('-') : 'คืน' + dt, size: 70}, LX1 - 150);
     leagueLogo(svg, d.tel, LX1);
     const head = (x0, x1, y, s, z) => { DECO.title(svg, x0 + 12, y, s, z || 36, th, {fill: th.accent, rot: -1.5}); el('path', {d: DECO.streak(x0 + 8, y + 14, x1, y + 10, 5, y + x0), fill: th.line}, svg); };
     const panel = (x0, y0, x1, y1, s) => el('path', {d: DECO.rough(x0, y0, x1 - x0, y1 - y0, s, {jag: 8, end: 14}), fill: '#04071a', stroke: 'rgba(255,255,255,.16)', 'stroke-width': 2}, svg);
@@ -321,7 +321,7 @@
       const [pn, pz] = shrink(p.name, 42 * .92, tw, 24);
       DECO.title(svg, tx, mY - 22, pn, pz / .92, th, {fill: '#fff'});
       DECO.banner(svg, tx, mY - 4, 128, 76, p.rat.toFixed(1), {fill: th.accent, color: th.accentText, size: 54, font: th.head, body: th.font, seed: 17, rot: -3});
-      txt(svg, tx + 148, mY + 30, p.n > 1 ? `เรตติ้งเฉลี่ย ${p.n} นัด` : 'เรตติ้งในเกม', {'font-size': 16, 'font-weight': 700, fill: th.muted});
+      txt(svg, tx + 148, mY + 30, [p.n > 1 ? `เรตติ้งเฉลี่ย ${p.n} นัด` : 'เรตติ้งในเกม', p.g ? p.g + ' ประตู' : '', p.a ? p.a + ' แอสซิสต์' : ''].filter(Boolean).join('  '), {'font-size': 16, 'font-weight': 700, fill: th.muted});
       txt(svg, tx + 148, mY + 56, [p.pos, p.mom ? 'แมนออฟเดอะแมตช์' : ''].filter(Boolean).join('  '), {'font-size': 19, 'font-weight': 700, fill: th.accent});
     }
 

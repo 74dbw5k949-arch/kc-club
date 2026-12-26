@@ -1762,16 +1762,22 @@
     const real = ea ? ea.matches.filter(m => m.kind === 'friendly') : [];
     const nights = [...new Set([...fx.map(m => m.date), ...real.map(m => nightOf(m.t))])].sort().reverse();
     if (!nights.length) { app.innerHTML = '<h1>กราฟิกลงเพจ</h1><div class="msg">ยังไม่มีผลการแข่งที่เก็บไว้</div>'; return; }
-    // เลือกได้ทีละ MD หรือทั้งคืน (คืนที่แข่งสองนัด) ค่าตั้งต้นคือ MD ล่าสุดของลีก
-    const picks = nights.flatMap(n => {
-      const l = fx.filter(m => m.date === n).sort((a, b) => a.time < b.time ? -1 : 1), op = m => mine(m.home) ? m.away : m.home;
-      if (!l.length) return [{v: n, night: n, l: `${thDate(n)}  กระชับมิตร`}];
-      const mds = l.map(m => m.md).filter(Boolean), nm = m => (m.md ? `MD${m.md}` : m.time) + `  พบ ${op(m)}`;
-      return [...(l.length > 1 ? [{v: n, night: n, md: mds.length ? 'MD' + mds.join(' + MD') : '', l: `${mds.length ? 'MD' + mds.join(' + MD') : 'ทั้งคืน'}  ${thDate(n)}`}] : []),
-        ...l.slice().reverse().map(m => ({v: `${n}@${m.time}`, night: n, time: m.time, md: m.md ? 'MD' + m.md : '', l: nm(m)}))];
+    // ลีกแข่งสัปดาห์ละ 3 นัด (พุธ พฤหัส) จึงรวมเป็นสรุปสัปดาห์ เลือกดูทีละ MD ก็ได้
+    const monday = ds => addDays(ds, -((new Date(ds + 'T12:00:00').getDay() + 6) % 7));
+    const op = m => mine(m.home) ? m.away : m.home, byT = (a, b) => a.date + a.time < b.date + b.time ? -1 : 1;
+    const wks = [...new Set(fxs.flatMap(d => d ? d.rows : []).filter(m => mine(m.home) || mine(m.away)).map(m => monday(m.date)))].sort();
+    const seen = new Set(), picks = nights.flatMap(n => {
+      const w = monday(n), l = fx.filter(m => monday(m.date) === w).sort(byT);
+      if (!fx.some(m => m.date === n)) return [{v: n, dates: [n], ms: [], l: `${thDate(n)}  กระชับมิตร`}];
+      if (seen.has(w)) return [];
+      seen.add(w);
+      const mds = l.map(m => m.md).filter(Boolean), no = wks.indexOf(w) + 1, dates = [...new Set(l.map(m => m.date))];
+      const md = mds.length > 1 ? `MD${Math.min(...mds)} ถึง MD${Math.max(...mds)}` : mds.length ? 'MD' + mds[0] : '';
+      return [{v: 'w' + w, dates, ms: l, week: no, md, l: `สรุปสัปดาห์ ${no}  ${md}`},
+        ...l.slice().reverse().map(m => ({v: `${m.date}@${m.time}`, dates: [m.date], ms: [m], md: m.md ? 'MD' + m.md : '', l: `${m.md ? 'MD' + m.md : m.time}  พบ ${op(m)}`}))];
     });
-    const pk = picks.find(p => p.v === night) || picks.find(p => p.night === night) || picks.find(p => p.md) || picks[0];
-    night = pk.night;
+    const pk = picks.find(p => p.v === night) || picks.find(p => p.week) || picks[0];
+    night = pk.dates[pk.dates.length - 1];
     const roster = Object.fromEntries(ps.map(p => [p.id, p.name])), who = Object.fromEntries((ea ? ea.members : []).map(m => [m.ea, m]));
     const nameOf = e => (who[e] && (who[e].roster_name || roster[who[e].player_id])) || e;
     const logoOf = {};
@@ -1779,36 +1785,37 @@
 
     // ผลจากเว็บลีกเป็นหลัก คืนที่ลีกไม่มี (เช่นนัดกระชับมิตร) ใช้ผลในเกม
     const oppOf = m => mine(m.home) ? m.away : m.home;
-    const lgN = fx.filter(m => m.date === night && (!pk.time || m.time === pk.time)).sort((a, b) => a.time < b.time ? -1 : 1);
-    const eaN = real.filter(m => nightOf(m.t) === night).sort((a, b) => a.t - b.t);
+    const lgN = pk.ms;
+    const eaN = real.filter(m => pk.dates.includes(nightOf(m.t))).sort((a, b) => a.t - b.t);
     const results = lgN.length ? lgN.map(m => { const h = mine(m.home), gf = h ? m.hs : m.as, ga = h ? m.as : m.hs;
       return {opp: oppOf(m), gf, ga, post: m.post, md: m.md, res: gf > ga ? 'W' : gf < ga ? 'L' : 'D', time: m.time, comp: compLabel(byKey[m.key])}; })
       : eaN.map(m => ({opp: m.opp, gf: m.gf, ga: m.ga, res: m.res, time: new Date(m.t * 1000).toTimeString().slice(0, 5), comp: m.comp || 'กระชับมิตร'}));
     results.forEach(r => r.logo = logoOf[r.opp.toLowerCase()]);
     // คนเล่นดีที่สุด: นัดในเกมคืนนั้นที่ตรงกับคู่แข่ง ถ้าจับคู่ไม่ได้ใช้ทุกนัดของคืนนั้น
-    const opps = new Set(results.map(r => r.opp.toLowerCase())), matched = eaN.filter(m => opps.has(m.opp.toLowerCase())), use = matched.length ? matched : eaN;
+    const opps = new Set(results.map(r => r.opp.toLowerCase())), matched = eaN.filter(m => opps.has(m.opp.toLowerCase())), use = matched.length || lgN.length ? matched : eaN;
     const agg = {};
     use.forEach(m => m.players.forEach(p => {
       const x = agg[p.ea] = agg[p.ea] || {ea: p.ea, pos: p.pos, n: 0, rat: 0, g: 0, a: 0, sh: 0, pm: 0, pa: 0, tm: 0, sav: 0, mom: 0};
       x.n++; x.rat += p.rat || 0; for (const k of ['g', 'a', 'sh', 'pm', 'pa', 'tm', 'sav', 'mom']) x[k] += p[k] || 0;
     }));
-    const cand = Object.values(agg).map(x => Object.assign(x, {rat: x.rat / x.n, name: nameOf(x.ea)})).sort((a, b) => b.rat - a.rat || (b.g + b.a) - (a.g + a.a));
+    const cand = Object.values(agg).filter(x => x.n * 2 >= use.length).map(x => Object.assign(x, {rat: x.rat / x.n, name: nameOf(x.ea)})).sort((a, b) => b.rat - a.rat || (b.g + b.a) - (a.g + a.a));
     const st = Object.assign({cat: 1 + Math.floor(Math.random() * 9999)}, post.st || {}, {night});
     post.st = st;
     const ki = Math.max(0, keys.findIndex(k => lgN.some(m => m.key === k))), table = sts[ki];
 
     app.innerHTML = `<div class="row"><h1>กราฟิกลงเพจ</h1><span class="sp"></span><button class="btn sm" id="cat">สุ่มหน้าแมวใหม่</button><button class="btn pri" id="png">บันทึกเป็นรูป</button></div>
       <div class="row">
-        <label>MD <select id="night">${picks.map(p => `<option value="${p.v}" ${p === pk ? 'selected' : ''}>${esc(p.l)}</option>`).join('')}</select></label>
+        <label>เลือก <select id="night">${picks.map(p => `<option value="${p.v}" ${p === pk ? 'selected' : ''}>${esc(p.l)}</option>`).join('')}</select></label>
         <label>คนเล่นดีที่สุด <select id="top">${cand.map((c, i) => `<option value="${i}">${esc(c.name)} เรตติ้ง ${c.rat.toFixed(1)}</option>`).join('') || '<option value="">ไม่มีสถิติในเกม</option>'}</select></label>
         ${[['res', 'ผลการแข่ง'], ['top', 'คนเล่นดีที่สุด'], ['table', 'ตารางคะแนน']].map(([k, l]) => `<label class="small"><input type="checkbox" data-s="${k}" ${(st['no_' + k]) ? '' : 'checked'}> ${l}</label>`).join('')}
       </div>
-      <p class="small muted">ผลจากเว็บลีก คนเล่นดีที่สุดเลือกจากเรตติ้งในเกมเฉลี่ยของคืนนั้น เปลี่ยนคนได้ที่ช่องด้านบน รูปแนวนอนขนาด 1600 x 900 ลงเพจได้เลย</p>
+      <p class="small muted">ผลจากเว็บลีก คนเล่นดีที่สุดเลือกจากเรตติ้งในเกมเฉลี่ยของนัดที่เลือก เปลี่ยนคนได้ที่ช่องด้านบน รูปแนวนอนขนาด 1600 x 900 ลงเพจได้เลย</p>
+      ${lgN.length && lgN.filter(m => !m.post).length > use.length ? `<p class="small muted">ยังไม่มีสถิติในเกมของ ${lgN.filter(m => !m.post && !use.some(e => e.opp.toLowerCase() === oppOf(m).toLowerCase())).map(m => `${m.md ? 'MD' + m.md + ' ' : ''}${esc(oppOf(m))}`).join(', ')} คนเล่นดีที่สุดจึงคิดจาก ${use.length} นัดที่มี</p>` : ''}
       <div class="graphic wide" id="out"></div>`;
     const params = () => {
       const c = cand[+$('#top').value || 0];
       const tel = lgN.some(m => m.key.startsWith('tel')) || eaN.some(m => /^TEL/i.test(m.comp || '')) || (!st.no_table && table && keys[ki].startsWith('tel'));
-      return {logo: LOGO, tel: tel ? TELLOGO : null, night, md: pk.md, cat: st.cat, face: c && faces[c.ea], results: st.no_res ? null : results,
+      return {logo: LOGO, tel: tel ? TELLOGO : null, night, dates: pk.dates, week: pk.week, played: use.length, md: pk.md, cat: st.cat, face: c && faces[c.ea], results: st.no_res ? null : results,
         top: st.no_top || !c ? null : Object.assign({}, c, {pas: c.pa ? Math.round(c.pm / c.pa * 100) : null}),
         table: st.no_table || !table ? null : {rows: table.rows.map(r => Object.assign({}, r, {logo: logoOf[r.name.toLowerCase()]})), ours, t: table.t}};
     };
@@ -1821,7 +1828,7 @@
     $('#top').onchange = draw;
     $('#cat').onclick = () => { st.cat = 1 + Math.floor(Math.random() * 9999); draw(); };
     $$('[data-s]').forEach(x => x.onchange = () => { st['no_' + x.dataset.s] = !x.checked; draw(); });
-    $('#png').onclick = () => SHEETS.png(SHEETS.matchday(params()), `KC ผลการแข่ง ${pk.md ? pk.md + ' ' : ''}${night}.png`).catch(err);
+    $('#png').onclick = () => SHEETS.png(SHEETS.matchday(params()), `KC ${pk.week ? 'สรุปสัปดาห์ ' + pk.week : 'ผลการแข่ง'} ${pk.md ? pk.md + ' ' : ''}${night}.png`).catch(err);
     draw();
   }
 
