@@ -1115,7 +1115,7 @@
     on = on === true ? 'ea' : on === false ? 'league' : on;
     const t = (k, href, l) => `<a class="btn ${on === k ? 'on' : ''}" href="${href}">${l}</a>`;
     return `<div class="row"><h1>สถิติทีมเรา</h1><span class="sp"></span>
-    ${t('league', '#/stats', 'แข่งลีก')}${t('match', '#/stats/match', 'รายคนรายนัด')}${t('ea', '#/stats/ea/friendly', 'ในเกม Clubs')}${t('team', '#/analysis/team', 'วิเคราะห์ทีม') + t('player', '#/analysis/player', 'วิเคราะห์นักเตะ')}`;
+    ${t('league', '#/stats', 'แข่งลีก')}${t('match', '#/stats/match', 'รายคนรายนัด')}${t('ea', '#/stats/ea/friendly', 'ในเกม Clubs')}${t('team', '#/analysis/team', 'วิเคราะห์ทีม') + t('player', '#/analysis/player', 'วิเคราะห์นักเตะ') + (RO ? '' : t('height', '#/stats/height', 'ความสูง'))}`;
   };
   const EACOLS = [['name', 'นักเตะ'], ['pos', 'ตำแหน่ง'], ['apps', 'นัด', 1], ['rat', 'เรตติ้ง', 1], ['g', 'ประตู', 1], ['a', 'แอสซิสต์', 1], ['win', 'ชนะ %', 1],
                   ['sht_pct', 'ยิงแม่น %', 1], ['pas_pct', 'ส่ง %', 1], ['tck', 'แทกเกิล', 1], ['mom', 'MOM', 1]];
@@ -1279,8 +1279,38 @@
       } catch (e) { toast('คัดลอกไม่ได้ ลองลากเลือกตารางแทน'); }
     };
   }
+  // ความสูงตัวละครที่จดไว้หลังนัด Friendly มีเฉพาะในเครื่อง
+  async function heightStats(mid) {
+    const d = await api('heights'), m = d.matches.find(x => x.id === mid) || d.matches[0];
+    const POSN = {goalkeeper: 'ผู้รักษาประตู', defender: 'กองหลัง', midfielder: 'กองกลาง', forward: 'กองหน้า'}, ord = Object.keys(POSN);
+    const late = (got, t) => { const h = (got - t) / 3600; return h < 1 ? 'จดภายใน 1 ชั่วโมงหลังเกม' : h < 24 ? `จดหลังเกมประมาณ ${Math.round(h)} ชั่วโมง` : `จดหลังเกม ${Math.round(h / 24)} วัน ค่าอาจไม่ใช่ของวันแข่ง`; };
+    const chg = (was, h) => was ? `<span class="tag main">${h > was ? 'เพิ่ม' : 'ลด'} ${Math.abs(h - was)} จาก ${was}</span>` : '';
+    const side = (name, ps, got) => {
+      if (!ps) return `<div><h2>${esc(name)}</h2><div class="msg">ยังดึงความสูงของทีมนี้ไม่ได้</div></div>`;
+      const ok = ps.filter(p => p.h), avg = ok.length ? (ok.reduce((s, p) => s + p.h, 0) / ok.length).toFixed(1) : '-';
+      return `<div><h2>${esc(name)} <span class="small muted">เฉลี่ย ${avg} ซม.</span></h2><p class="small muted">${late(got, m.t)}</p>
+        <div class="tablewrap"><table class="t"><thead><tr><th>EA ID</th><th>ตำแหน่ง</th><th class="n">สูง (ซม.)</th><th>เทียบครั้งก่อน</th></tr></thead>
+        <tbody>${ps.slice().sort((a, b) => ord.indexOf(a.pos) - ord.indexOf(b.pos) || (b.h || 0) - (a.h || 0)).map(p => `<tr><td><b>${esc(p.ea)}</b></td><td>${POSN[p.pos] || ''}</td><td class="n">${p.h || '-'}</td><td>${chg(p.was, p.h)}</td></tr>`).join('')}</tbody></table></div></div>`;
+    };
+    app.innerHTML = `${statTabs('height')}<button class="btn sm" id="r">ดึงใหม่</button></div>
+      <p class="small muted">EA ไม่ได้บันทึกความสูงแยกรายนัด แอปจึงจดค่าที่เห็นตอนดึงหลังเกม นัดนอกตารางแข่งให้กดดึงใหม่หลังจบเกมทันที ข้อมูลหน้านี้อยู่ในเครื่อง ไม่ขึ้นเว็บ</p>
+      ${d.err ? `<div class="msg err">${esc(d.err)}</div>` : ''}
+      ${m ? `<div class="card row"><label>นัด Friendly <select id="mt">${d.matches.map(x => `<option value="${x.id}" ${x === m ? 'selected' : ''}>${esc(`${when(x.t)}  พบ ${x.opp}`)}</option>`).join('')}</select></label></div>
+      <div class="grid2">${side('KC CLUB', m.us, m.us_got)}${side(m.opp, m.them, m.them_got)}</div>` : '<div class="msg">ยังไม่มีนัดที่จดไว้ กดดึงใหม่เพื่อเริ่มจด</div>'}
+      <h2>ความสูงล่าสุดของทีมเรา</h2>
+      <div class="tablewrap"><table class="t"><thead><tr><th>EA ID</th><th class="n">สูง (ซม.)</th><th>ประวัติที่จดได้</th></tr></thead>
+      <tbody>${d.ours.map(p => `<tr><td><b>${esc(p.ea)}</b></td><td class="n">${p.h}</td><td class="small">${p.hist.length > 1 ? p.hist.map(x => `${x.h} ซม. ตั้งแต่ ${when(x.t)}`).join('<br>') : '<span class="muted">ยังไม่เคยเปลี่ยน</span>'}</td></tr>`).join('')}</tbody></table></div>`;
+    if (m) $('#mt').onchange = e => { location.hash = '#/stats/height/' + e.target.value; };
+    $('#r').onclick = async e => {
+      e.target.disabled = true; e.target.textContent = 'กำลังดึง...';
+      const n = await api('ea?force=1').catch(x => { err(x); return {}; });
+      await heightStats();
+      if (n.t && !n.err) toast(n.t === d.t ? 'เพิ่งดึงไปไม่ถึง 15 นาที ใช้ข้อมูลเดิม' : 'ดึงใหม่แล้ว');
+    };
+  }
   async function stats(tab, mode, mid) {
     if (tab === 'match') return matchStats(mode);
+    if (tab === 'height' && !RO) return heightStats(mode);
     if (tab === 'ea') return eaStats(mode, false, mid);
     const d = await api('ourstats');
     app.innerHTML = `${statTabs(false)}${RO ? '' : '<button class="btn sm" id="r">ดึงใหม่</button>'}</div>
