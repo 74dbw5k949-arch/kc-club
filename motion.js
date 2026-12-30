@@ -92,7 +92,8 @@
   const TOUCH = 40;                                         // ใกล้กว่านี้คือหมุดทับกัน
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const ang = (a, b) => Math.atan2(b[1] - a[1], b[0] - a[0]);
-  const ease = k => k <= 0 ? 0 : k >= 1 ? 1 : k < .5 ? 2 * k * k : 1 - (2 - 2 * k) ** 2 / 2;
+  // ออกตัว วิ่งความเร็วคงที่ แล้วเบรก (ช่วงเร่งและเบรกอย่างละ ACC ของทาง)
+  const ACC = .28, ease = k => k <= 0 ? 0 : k >= 1 ? 1 : (k < ACC ? k * k / (2 * ACC) : k > 1 - ACC ? 1 - ACC - (1 - k) ** 2 / (2 * ACC) : k - ACC / 2) / (1 - ACC);
   const mix = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k];
   const turn = (a, b, k) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * k;
   const ours = id => id.startsWith('pl:');
@@ -409,6 +410,30 @@
     const nodes = {}, layer = {};
     svg.querySelectorAll('[data-h^="pl:"],[data-h^="opp:"]').forEach(g => { nodes[g.dataset.h] = g; });
     const ball = svg.querySelector('[data-h="ball"]');
+    // เงา หัวแหลมบอกทิศที่หัน วงคนมีบอล และหางบอล เป็นแค่การแสดงผล ไม่เปลี่ยนตำแหน่งใคร
+    const mk = (tag, attr) => { const e = document.createElementNS(NS, tag); for (const k in attr) e.setAttribute(k, attr[k]); return e; };
+    const looks = {};
+    for (const id in nodes) {
+      const c = nodes[id].querySelector('circle'), x = +c.getAttribute('cx'), y = +c.getAttribute('cy'), r = +c.getAttribute('r');
+      const shade = mk('ellipse', {cx: x + 6, cy: y + 9, rx: r, ry: r * .8, fill: '#000', 'fill-opacity': .28});
+      const nose = mk('path', {d: `M${x + r * .66} ${y - r * .75}L${x + r + 12} ${y}L${x + r * .66} ${y + r * .75}`, fill: c.getAttribute('fill'), stroke: ours(id) ? '#24272c' : 'none', 'stroke-width': 3, 'stroke-linejoin': 'round'});
+      const ring = mk('circle', {cx: x, cy: y, r: r + 6, fill: 'none', stroke: '#fff', 'stroke-width': 3, opacity: 0});
+      nodes[id].prepend(shade, ring); c.after(nose); looks[id] = {nose, ring, x, y};
+    }
+    const tail = Array.from({length: 8}, (_, i) => mk('line', {stroke: '#fff', 'stroke-width': 3 + i * 1.4, 'stroke-opacity': .06 + i * .05, 'stroke-linecap': 'round'}));
+    if (ball) ball.before(...tail);
+    // ทิศที่หัน คิดจากเวลาล้วน ๆ จึงเลื่อนแถบเวลาไปมาได้ผลเหมือนเดิม: วิ่งก็หันตามทาง ยืนก็หันหาบอล เฉลี่ยช่วงสั้น ๆ ให้หมุนนุ่ม
+    const SM = [0, .06, .12, .18, .24, .3];
+    function facing(id, t, balls) {
+      let x = 0, y = 0;
+      SM.forEach((dt, i) => {
+        const u = Math.max(0, t - dt), p = m.posAt(id, u), q = m.posAt(id, u + .04), v = dist(p, q) / .04, w = Math.min(1, Math.max(0, (v - 12) / 25)), b = balls[i];
+        if (v > 1) { x += (q[0] - p[0]) / (v * .04) * w; y += (q[1] - p[1]) / (v * .04) * w; }
+        const L = b ? dist(p, b) : 0; if (L > 1) { x += (b[0] - p[0]) / L * (1 - w); y += (b[1] - p[1]) / L * (1 - w); }
+      });
+      return Math.hypot(x, y) < .01 ? Math.atan2(ours(id) ? -1 : 1, 0) : Math.atan2(y, x);
+    }
+    const carrier = t => { const f = m.flies.filter(q => q.t0 <= t).sort((a, b) => a.t0 - b.t0).pop(); return f ? (t < f.t1 ? null : f.to) : m.firstHolder; };
     ['cut', 'rings', 'lines', 'labels'].forEach(k => { layer[k] = svg.querySelector(`[data-l="${k}"]`); if (layer[k]) layer[k].style.transition = 'opacity .35s'; });
     const tris = (d0.tri || []).map((t, i) => [svg.querySelector(`[data-h="tri:${i}"]`), t]).filter(x => x[0]);
     const firstTok = svg.querySelector('[data-l="cut"]') || svg.querySelector('.gx-tok');
@@ -427,6 +452,20 @@
       }
       tris.forEach(([el, t3]) => el.setAttribute('points', t3.map(k => at('pl:' + k).map(v => v.toFixed(1)).join(',')).join(' ')));
       const b = ov ? ov.ball : m.ballAt(t);
+      const seen = ov ? [] : SM.map(dt => m.ballAt(Math.max(0, t - dt)));
+      const near = ov && b ? Object.keys(nodes).filter(id => at(id) && dist(at(id), b) < 36).sort((p, q) => dist(at(p), b) - dist(at(q), b))[0] : null;
+      const who = ov ? near : carrier(t);
+      for (const id in looks) {
+        const l = looks[id], a = !ov ? facing(id, t, seen) : b ? ang(at(id), b) : 0;
+        l.nose.setAttribute('transform', `rotate(${(a * 180 / Math.PI).toFixed(1)} ${l.x} ${l.y})`);
+        l.ring.setAttribute('opacity', id === who ? .9 : 0);
+      }
+      const fly = !ov && b && m.flies.some(f => t > f.t0 && t < f.t1 + .25);
+      tail.forEach((l, i) => {
+        l.style.opacity = fly ? 1 : 0; if (!fly) return;
+        const p = m.ballAt(Math.max(0, t - (8 - i) * .035)), q = m.ballAt(Math.max(0, t - (7 - i) * .035));
+        l.setAttribute('x1', p[0].toFixed(1)); l.setAttribute('y1', p[1].toFixed(1)); l.setAttribute('x2', q[0].toFixed(1)); l.setAttribute('y2', q[1].toFixed(1));
+      });
       if (ball && b) { ball.setAttribute('cx', b[0].toFixed(2)); ball.setAttribute('cy', b[1].toFixed(2)); }
       m.trail.forEach((tr, i) => {
         const on = !ov && t > tr.t0, e = Math.min(t, tr.t1);
